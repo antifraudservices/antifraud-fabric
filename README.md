@@ -1,0 +1,74 @@
+# Antifraud Fabric
+
+Public, neutral desired-state and Chaincode as a Service infrastructure for an
+antifraud data space.
+
+## Boundary
+
+This repository defines the domain-specific channel catalog, audited chaincode
+requirements, explicit CCAAS packages and namespace-scoped runtime chart.
+It never operates a Root Certificate Authority, orderer or production network.
+Those shared-network responsibilities remain with the independent Root
+operator and its signed governance reconciler.
+
+The domain repository may produce a plan-only desired-state request. It cannot
+join a peer, admit an organization, approve or commit chaincode, or apply a
+Kubernetes workload to the shared network.
+
+## Current scope
+
+The first bounded channel family is:
+
+- `qualification-education-eu`
+- `qualification-education-na`
+
+Here `eu` and `na` are federation zones, not countries or country
+subdivisions. Organization identity remains in `identity-<zone>` and natural
+person identity remains in its separately governed global identity plane.
+
+The target qualification plane needs `artifact-sc`, `artifactevent-sc`,
+`credential-sc` and `evidence-sc`. Their existing implementations are not
+automatically approved for this domain. The catalog deliberately marks the
+qualification profile as `pending-validation` until tests prove protected
+ledger references, document-content identifiers, employer and issuer
+provenance, qualification lifecycle, restart persistence and authoritative
+readback.
+
+## Usage
+
+Render a non-mutating desired-state request:
+
+```bash
+node scripts/render-qualification-desired-state.mjs na \
+  urn:uuid:00000000-0000-4000-8000-000000000001
+```
+
+Package an explicitly configured CCAAS service connection:
+
+```bash
+scripts/package-ccaas.sh evidence-v2 evidence-sc:9999 true artifacts/evidence-v2.tgz
+```
+
+Render the runtime only after an immutable image digest and governed package ID
+exist:
+
+```bash
+helm template qualification-evidence charts/qualification-ccaas \
+  --set image.repository=registry.invalid/qualification-evidence \
+  --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+  --set chaincode.name=evidence-sc \
+  --set chaincode.packageId=evidence-v2:0000000000000000000000000000000000000000000000000000000000000000
+```
+
+These commands create local artifacts only. They are not deployment evidence.
+
+## Release boundary
+
+This repository is not an npm package and its publication guard always fails.
+A reviewed catalog request, CCAAS archive and Helm rendering are inputs to the
+external signed governance process; they do not prove that a channel exists or
+that a chaincode definition has been approved or committed.
+
+## License
+
+Copyright 2026 Antifraud Services Inc. Licensed under Apache-2.0.

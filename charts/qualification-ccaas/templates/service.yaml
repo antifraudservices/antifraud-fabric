@@ -1,0 +1,14 @@
+{{- $chaincodeName := required "chaincode.name is required" .Values.chaincode.name -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $chaincodeName | quote }}
+  labels:
+    app.kubernetes.io/name: {{ $chaincodeName | quote }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $chaincodeName | quote }}
+  ports:
+    - name: grpc
+      port: {{ .Values.service.port }}
+      targetPort: grpc

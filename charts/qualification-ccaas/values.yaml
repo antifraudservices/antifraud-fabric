@@ -1,0 +1,16 @@
+replicaCount: 1
+
+image:
+  repository: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+chaincode:
+  name: ""
+  packageId: ""
+  port: 9999
+
+service:
+  port: 9999
+
+resources: {}

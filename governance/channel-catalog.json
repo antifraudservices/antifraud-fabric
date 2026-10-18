@@ -1,0 +1,28 @@
+{
+  "specVersion": "antifraud.fabric.channel-catalog/v1",
+  "rootMutationBoundary": "external-governed-reconciler",
+  "channels": {
+    "qualification-education-eu": {
+      "zone": "eu",
+      "domain": "qualification-education",
+      "requiredChaincodes": [
+        "artifact-sc",
+        "artifactevent-sc",
+        "credential-sc",
+        "evidence-sc"
+      ],
+      "qualificationProfileStatus": "pending-validation"
+    },
+    "qualification-education-na": {
+      "zone": "na",
+      "domain": "qualification-education",
+      "requiredChaincodes": [
+        "artifact-sc",
+        "artifactevent-sc",
+        "credential-sc",
+        "evidence-sc"
+      ],
+      "qualificationProfileStatus": "pending-validation"
+    }
+  }
+}

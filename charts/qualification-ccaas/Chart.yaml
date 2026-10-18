@@ -1,0 +1,6 @@
+apiVersion: v2
+name: qualification-ccaas
+description: Namespace-scoped CCAAS runtime for governed qualification evidence contracts
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

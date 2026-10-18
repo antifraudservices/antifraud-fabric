@@ -1,0 +1,39 @@
+{{- $repository := required "image.repository is required" .Values.image.repository -}}
+{{- $digest := required "image.digest is required" .Values.image.digest -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}
+{{- fail "image.digest must be an immutable sha256 digest" -}}
+{{- end -}}
+{{- $chaincodeName := required "chaincode.name is required" .Values.chaincode.name -}}
+{{- $packageId := required "chaincode.packageId is required" .Values.chaincode.packageId -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $chaincodeName | quote }}
+  labels:
+    app.kubernetes.io/name: {{ $chaincodeName | quote }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $chaincodeName | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $chaincodeName | quote }}
+    spec:
+      containers:
+        - name: chaincode
+          image: "{{ $repository }}@{{ $digest }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: CHAINCODE_SERVER_ADDRESS
+              value: "0.0.0.0:{{ .Values.chaincode.port }}"
+            - name: CHAINCODE_ID
+              value: {{ $packageId | quote }}
+            - name: CHAINCODE_NAME
+              value: {{ $chaincodeName | quote }}
+          ports:
+            - name: grpc
+              containerPort: {{ .Values.chaincode.port }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

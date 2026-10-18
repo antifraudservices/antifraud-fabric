@@ -1,0 +1,15 @@
+{
+  "name": "@antifraudservices/fabric-infrastructure",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Neutral desired-state and CCAAS deployment contracts for an antifraud data space",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "prepublishOnly": "node -e \"throw new Error('This repository is infrastructure and must not be published to npm')\""
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "license": "Apache-2.0"
+}

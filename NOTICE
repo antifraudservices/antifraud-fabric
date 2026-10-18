@@ -1,0 +1,7 @@
+Antifraud Fabric
+Copyright 2026 Antifraud Services Inc.
+
+The CCAAS archive layout and namespace-scoped runtime patterns were adapted
+from Apache-2.0 infrastructure code and rewritten for this neutral repository.
+No source deployment identities, hosts, credentials or environment manifests
+are included.
