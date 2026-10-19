@@ -9,7 +9,8 @@
         "artifact-sc",
         "artifactevent-sc",
         "credential-sc",
-        "evidence-sc"
+        "evidence-sc",
+        "qualification-evidence-sc"
       ],
       "qualificationProfileStatus": "pending-validation"
     },
@@ -20,7 +21,8 @@
         "artifact-sc",
         "artifactevent-sc",
         "credential-sc",
-        "evidence-sc"
+        "evidence-sc",
+        "qualification-evidence-sc"
       ],
       "qualificationProfileStatus": "pending-validation"
     }

@@ -34,6 +34,7 @@ test('defines only the governed EU and North American qualification channels', a
       'artifactevent-sc',
       'credential-sc',
       'evidence-sc',
+      'qualification-evidence-sc',
     ])
     assert.equal(contract.qualificationProfileStatus, 'pending-validation')
   }
@@ -54,6 +55,7 @@ test('renders a non-mutating desired-state request and rejects unknown zones', a
     'artifactevent-sc',
     'credential-sc',
     'evidence-sc',
+    'qualification-evidence-sc',
   ])
   await assert.rejects(
     renderQualificationDesiredState({ zone: 'apac', requestId: desired.requestId }),

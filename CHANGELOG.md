@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add audited identity and qualification evidence chaincodes for the real
+  local-network gate. They reject confidential claims, attachment bytes and
+  key material, enforce their governed channels, and persist only minimized
+  anchors and authorized qualification decisions.
+
 - Define the first education-qualification channel catalog for the `eu` and
   `na` federation zones.
 - Add plan-only desired-state rendering with an explicit external Root mutation
