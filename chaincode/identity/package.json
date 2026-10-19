@@ -1,0 +1,9 @@
+{
+  "name": "antifraud-identity-evidence-sc",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.cjs",
+  "scripts": {"start": "fabric-chaincode-node start", "test": "node --test --test-concurrency=1 test/*.test.cjs"},
+  "license": "Apache-2.0",
+  "dependencies": {"fabric-contract-api": "^2.5.4", "fabric-shim": "^2.5.4"}
+}
