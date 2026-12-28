@@ -32,7 +32,7 @@ const anchor = Object.freeze({
   updatedAt: '2027-01-15T08:00:00.000Z',
 })
 
-test('round-trips a minimized qualification anchor and its governed decision', async () => {
+test('round-trips a minimized qualification anchor and its governed confirmation and terminal revocation', async () => {
   const ctx = context()
   const contract = new QualificationEvidenceContract()
   const created = await contract.CreateQualificationAnchor(ctx, anchor.evidenceId, JSON.stringify(anchor))
@@ -46,6 +46,17 @@ test('round-trips a minimized qualification anchor and its governed decision', a
   }))
   assert.equal(updated.status, 'confirmed')
   assert.equal(updated.issuerProofReference, 'proof:issuer:evidence:qualification:001')
+
+  const revocation = {
+    status: 'revoked',
+    issuerProofReference: 'proof:issuer:revoked:qualification:001',
+    updatedAt: '2027-01-15T10:00:00.000Z',
+  }
+  const revoked = {...updated, ...revocation}
+  assert.deepEqual(await contract.UpdateQualificationAnchor(ctx, anchor.evidenceId, JSON.stringify(revocation)), revoked)
+  await assert.rejects(contract.UpdateQualificationAnchor(ctx, anchor.evidenceId, JSON.stringify(updated)), /transition/u)
+  await assert.rejects(contract.UpdateQualificationAnchor(ctx, anchor.evidenceId, JSON.stringify(revocation)), /transition/u)
+  assert.deepEqual(await contract.ReadQualificationAnchor(ctx, anchor.evidenceId), revoked)
 })
 
 test('rejects confidential material, invalid channels and unsupported transitions', async () => {
