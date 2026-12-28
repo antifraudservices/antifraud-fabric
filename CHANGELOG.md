@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Allow the issuer to revoke a confirmed qualification anchor and keep the
+  revoked state terminal while retaining the evidence references.
+
 - Add audited identity and qualification evidence chaincodes for the real
   local-network gate. They reject confidential claims, attachment bytes and
   key material, enforce their governed channels, and persist only minimized

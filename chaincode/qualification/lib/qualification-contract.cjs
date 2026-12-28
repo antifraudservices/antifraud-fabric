@@ -78,7 +78,9 @@ class QualificationEvidenceContract extends Contract {
     requireText(update.status, 'update.status')
     requireText(update.updatedAt, 'update.updatedAt')
     requireText(update.issuerProofReference, 'update.issuerProofReference')
-    if (!DECISION_STATUS.has(update.status) || !CREATE_STATUS.has(current.status)) {
+    const initialDecision = CREATE_STATUS.has(current.status) && DECISION_STATUS.has(update.status)
+    const confirmedRevocation = current.status === 'confirmed' && update.status === 'revoked'
+    if (!initialDecision && !confirmedRevocation) {
       throw new Error(`Unsupported qualification evidence transition ${current.status} -> ${update.status}.`)
     }
     const updated = {
