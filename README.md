@@ -117,6 +117,28 @@ A separate APAC check returned `channel-not-joined` on that peer.
 This run covers the peer checker and the synthetic write. Deployed Gateway
 identity and OVH membership require their own evidence.
 
+A second isolated local Fabric run installed and committed
+`organization-sc` independently in all three channels. A development
+Gateway client derived each channel from the registered-jurisdiction
+fixture and recorded a different organization credential under the same
+synthetic organization reference. Readback returned only the credential
+and transaction for the selected channel. The peer checker verified each
+write, organization history and expected local application membership.
+It rejected a mismatched membership manifest for mainland China.
+All three transaction IDs matched the peer and orderer blocks with
+validation code 0.
+
+| Jurisdiction | Channel | Block | Committed transaction ID |
+| --- | --- | ---: | --- |
+| JP | `identity-apac` | 3 | `df4bdbec71ea4638958c62e4632658be19de53a3426d210475d6090859f593e0` |
+| CN | `identity-cn` | 3 | `66ec8ed8836a9d32a6b9577acbf794960cd46d0e5b6519056842567dd2f330e3` |
+| IN | `identity-wsa` | 3 | `ad9453e331556dfc067913900c55442db83980a873ae01979ff321f8a35af2f4` |
+
+The isolated network uses one synthetic development MSP. The membership
+manifests and checks are channel-specific. The approved OVH member sets
+and authenticated writes by the deployed Gateway identities remain
+required for Test Network acceptance.
+
 ## Usage
 
 Render a non-mutating desired-state request:
