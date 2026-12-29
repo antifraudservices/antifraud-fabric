@@ -2,11 +2,14 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { renderOrganizationIdentityPlan } from './render-organization-identity-plan.mjs'
 
 const exec = promisify(execFile)
 const channelName = /^[a-z][a-z0-9.-]*$/u
+const organizationChaincode = 'organization-sc'
+const transactionReference = /^[a-f0-9]{64}$/u
+const organizationReference = /^[^\s\p{Cc}]{1,256}$/u
 const definitionName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
 
 async function readPeer(args) {
@@ -40,12 +43,40 @@ function joinedChannels(stdout) {
   return channels
 }
 
-/** Read membership and committed definitions using the caller's existing peer CLI context. */
-export async function checkOrganizationIdentityPeer({ jurisdiction, network, requestId, expected }, runPeer = readPeer) {
+function validateReceipt(receipt) {
+  const { transactionId, organization } = receipt ?? {}
+  if (typeof transactionId !== 'string' || !transactionReference.test(transactionId)
+    || typeof organization?.orgId !== 'string' || !organizationReference.test(organization.orgId)
+    || !organization.vc || typeof organization.vc !== 'object' || Array.isArray(organization.vc)
+    || organization.meta?.audit?.txId !== transactionId) throw new TypeError('Invalid organization write receipt')
+  return structuredClone({ transactionId, organization })
+}
+
+async function readOrganizationWrite(runPeer, channel, { transactionId, organization }) {
+  const query = async method => JSON.parse(await runPeer(['chaincode', 'query', '-C', channel,
+    '-n', organizationChaincode, '-c', JSON.stringify({ Args: [method, organization.orgId] })]))
+  const current = await query('GetOrganization')
+  const history = await query('GetOrganizationHistory')
+  if (!current || typeof current !== 'object' || Array.isArray(current) || !Array.isArray(history)) {
+    throw new TypeError('Invalid organization peer readback')
+  }
+  const matches = history.filter(entry => entry?.txId === transactionId)
+  const verified = isDeepStrictEqual(current, organization) && matches.length === 1
+    && matches[0].isDelete === false && isDeepStrictEqual(matches[0].value, organization)
+    && isDeepStrictEqual(await query('GetOrganization'), organization)
+  return { status: verified ? 'verified' : 'not-verified', transactionId }
+}
+
+/** Read membership, committed definitions and optionally one exact write through an enrolled peer. */
+export async function checkOrganizationIdentityPeer({ jurisdiction, network, requestId, expected, receipt }, runPeer = readPeer) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
   const wanted = definitionMap(expected, message)
   if (!wanted.size) throw new TypeError(message)
+  const expectedWrite = receipt === undefined ? undefined : validateReceipt(receipt)
+  if (expectedWrite && !wanted.has(organizationChaincode)) {
+    throw new TypeError('An approved organization-sc definition is required to verify the write')
+  }
   const context = { requestId: plan.requestId, network: plan.network, jurisdiction: plan.jurisdiction,
     channel: plan.channel, membership: plan.membership }
   const joined = joinedChannels(await runPeer(['channel', 'list']))
@@ -59,15 +90,21 @@ export async function checkOrganizationIdentityPeer({ jurisdiction, network, req
   }))
   const matches = definitions.every(item => item.observed?.version === item.expected.version
     && item.observed.sequence === item.expected.sequence)
-  return { ...context, status: matches ? 'matches' : 'definitions-differ', definitions }
+  if (!matches) return { ...context, status: 'definitions-differ', definitions }
+  if (!expectedWrite) return { ...context, status: 'matches', definitions }
+  const write = await readOrganizationWrite(runPeer, plan.channel, expectedWrite)
+  return { ...context, status: write.status === 'verified' ? 'matches' : 'write-differs', definitions, write }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [network, jurisdiction, requestId, definitionsFile] = process.argv.slice(2)
+  const [network, jurisdiction, requestId, definitionsFile, flag, receiptFile, ...remaining] = process.argv.slice(2)
   try {
-    if (!definitionsFile || process.argv.length !== 6) throw new Error('Supply network, jurisdiction, request ID and expected definitions file.')
+    if (!definitionsFile || remaining.length || (flag !== undefined && (flag !== '--receipt' || !receiptFile))) {
+      throw new Error('Supply network, jurisdiction, request ID, expected definitions file and optional --receipt file.')
+    }
     const expected = JSON.parse(await readFile(definitionsFile, 'utf8'))
-    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected })
+    const receipt = receiptFile ? JSON.parse(await readFile(receiptFile, 'utf8')) : undefined
+    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt })
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
     if (result.status !== 'matches') process.exitCode = 1
   } catch {

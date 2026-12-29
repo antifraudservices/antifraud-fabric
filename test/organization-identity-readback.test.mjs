@@ -1,4 +1,4 @@
-// Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match.
+// Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as readback from '../scripts/check-organization-identity-peer.mjs'
@@ -60,4 +60,78 @@ test('rejects malformed or ambiguous data before returning a positive result', a
   const duplicate = fixture(['identity-eu'],[...expected,...expected])
   await assert.rejects(check('ES',duplicate.runPeer),/committed definitions/i)
   await assert.rejects(check('ES',async args=>args[0]==='channel'?'Channels peers has joined: \nidentity-eu':'{}'),/committed definitions/i)
+})
+
+const transactionId = 'a'.repeat(64)
+const currentRecord = {orgId: 'organization:synthetic', vc: {id: 'urn:synthetic-credential'},
+  meta: {audit: {txId: transactionId, status: 'active'}}}
+const receipt = {transactionId, organization: currentRecord}
+
+function writeFixture({channels = ['identity-cn'], record = currentRecord,
+  history = [{txId: transactionId, isDelete: false, value: currentRecord}]} = {}) {
+  const peer = fixture(channels)
+  return {calls: peer.calls, async runPeer(args) {
+    if (args[0] !== 'chaincode') return peer.runPeer(args)
+    peer.calls.push(args)
+    const command = JSON.parse(args[args.indexOf('-c') + 1])
+    assert.equal(args[args.indexOf('-C') + 1], 'identity-cn')
+    assert.equal(args[args.indexOf('-n') + 1], 'organization-sc')
+    assert.equal(command.Args[1], currentRecord.orgId)
+    if (command.Args[0] === 'GetOrganization') return JSON.stringify(record)
+    assert.equal(command.Args[0], 'GetOrganizationHistory')
+    return JSON.stringify(history)
+  }}
+}
+
+const checkWrite = (peer, expectedReceipt = receipt, expectedDefinitions = expected) => readback.checkOrganizationIdentityPeer({
+  jurisdiction: 'CN', network: 'test-network', requestId, expected: expectedDefinitions, receipt: expectedReceipt,
+}, peer.runPeer)
+
+test('verifies the submitted transaction and exact current organization in the derived regional channel', async () => {
+  const peer = writeFixture()
+  const checked = await checkWrite(peer)
+  assert.equal(checked.status, 'matches')
+  assert.deepEqual(checked.write, {status: 'verified', transactionId})
+  assert.equal(peer.calls.length, 5)
+  assert.ok(!JSON.stringify(checked).includes('urn:synthetic-credential'))
+})
+
+test('distinguishes stale, deleted, different or missing organization writes from peer membership', async () => {
+  for (const changed of [
+    {record: {...currentRecord, vc: {id: 'different'}}},
+    {history: []},
+    {history: [{txId: 'b'.repeat(64), isDelete: false, value: currentRecord}]},
+    {history: [{txId: transactionId, isDelete: true, value: currentRecord}]},
+    {history: [{txId: transactionId, isDelete: false, value: {...currentRecord, vc: {id: 'different'}}}]},
+    {history: [{txId: transactionId, isDelete: false, value: currentRecord},
+      {txId: transactionId, isDelete: false, value: currentRecord}]},
+  ]) {
+    const checked = await checkWrite(writeFixture(changed))
+    assert.equal(checked.status, 'write-differs')
+    assert.equal(checked.write.status, 'not-verified')
+  }
+  const notMember = writeFixture({channels: ['identity-global', 'identity-apac']})
+  assert.equal((await checkWrite(notMember)).status, 'channel-not-joined')
+  assert.equal(notMember.calls.length, 1)
+})
+
+test('rejects an inconsistent receipt before querying the selected peer', async () => {
+  const peer = writeFixture()
+  await assert.rejects(checkWrite(peer, {...receipt, transactionId: 'b'.repeat(64)}), /receipt/i)
+  await assert.rejects(checkWrite(peer, receipt, [{name:'unrelated-sc', sequence:1, version:'1.0'}]), /organization-sc/i)
+  assert.equal(peer.calls.length, 0)
+})
+
+test('withholds verification when the organization changes during the history query', async () => {
+  const peer = writeFixture()
+  let historyRead = false
+  const runPeer = async args => {
+    const query = args.includes('-c') ? JSON.parse(args.at(-1)).Args[0] : undefined
+    if (query === 'GetOrganizationHistory') historyRead = true
+    if (query === 'GetOrganization' && historyRead) return JSON.stringify({...currentRecord, vc: {id: 'new-credential'}})
+    return peer.runPeer(args)
+  }
+  const checked = await checkWrite({runPeer})
+  assert.equal(checked.status, 'write-differs')
+  assert.equal(checked.write.status, 'not-verified')
 })

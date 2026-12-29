@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify an optional Gateway organization write receipt against the exact record and its transaction history on the jurisdiction-selected peer.
+
 - Compare the selected peer's regional identity channel and committed chaincode coordinates with the supplied governance expectations.
 
 - Add a plan-only jurisdiction map for organization identity, including independently approved mainland China membership and the APAC and West and South Asia channel names.
