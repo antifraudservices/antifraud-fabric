@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify isolated Fabric organization writes, record and history readback, channel membership and committed block evidence across APAC, mainland China and West and South Asia.
+
 - Compare the committed application MSP set against the separately approved organization identity channel membership.
 
 - Verify an optional Gateway organization write receipt against the exact record and its transaction history on the jurisdiction-selected peer.
