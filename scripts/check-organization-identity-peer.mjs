@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, promisify } from 'node:util'
@@ -98,7 +99,35 @@ function validateReceipt(receipt) {
   return structuredClone({ transactionId, organization })
 }
 
-async function readTransactionCommit(runPeer, decodeBlock, channel, transactionId) {
+function validateSubmitter(value, expectedWrite) {
+  if (!expectedWrite) throw new TypeError('An organization write receipt is required to verify its submitter')
+  const { mspId: approvedMsp, certificateFingerprintSha256 } = value ?? {}
+  if (typeof approvedMsp !== 'string' || !mspId.test(approvedMsp)
+    || typeof certificateFingerprintSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(certificateFingerprintSha256)) {
+    throw new TypeError('Invalid approved Gateway submitter')
+  }
+  return { mspId: approvedMsp, certificateFingerprintSha256 }
+}
+
+function compareSubmitter(creator, approved) {
+  const error = 'Invalid committed transaction creator'
+  const { mspid: creatorMsp, id_bytes: encoded } = creator ?? {}
+  if (typeof creatorMsp !== 'string' || !mspId.test(creatorMsp) || typeof encoded !== 'string' || !encoded) {
+    throw new TypeError(error)
+  }
+  const identity = Buffer.from(encoded, 'base64')
+  if (identity.toString('base64') !== encoded) throw new TypeError(error)
+  let certificate
+  try {
+    certificate = new X509Certificate(identity)
+  } catch {
+    throw new TypeError(error)
+  }
+  const fingerprint = certificate.fingerprint256.replaceAll(':', '').toLowerCase()
+  return creatorMsp === approved.mspId && fingerprint === approved.certificateFingerprintSha256 ? 'matches' : 'differs'
+}
+
+async function readTransactionCommit(runPeer, decodeBlock, channel, transactionId, approvedSubmitter) {
   const error = 'Invalid committed transaction block readback'
   const block = await queryPeerBlock(runPeer, decodeBlock, channel, 'qscc',
     ['GetBlockByTxID', channel, transactionId], error)
@@ -114,10 +143,13 @@ async function readTransactionCommit(runPeer, decodeBlock, channel, transactionI
   const transactionIndex = headers.findIndex(header => header.tx_id === transactionId)
   if (transactionIndex === -1 || headers[transactionIndex].type !== endorserTransactionType
     || headers.findLastIndex(header => header.tx_id === transactionId) !== transactionIndex) throw new TypeError(error)
-  return { blockNumber, validationCode: validationCodes[transactionIndex] }
+  const commit = { blockNumber, validationCode: validationCodes[transactionIndex] }
+  if (!approvedSubmitter) return commit
+  const creator = envelopes[transactionIndex]?.payload?.header?.signature_header?.creator
+  return { ...commit, submitter: compareSubmitter(creator, approvedSubmitter) }
 }
 
-async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactionId, organization }) {
+async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactionId, organization }, approvedSubmitter) {
   const query = async method => JSON.parse(await runPeer(['chaincode', 'query', '-C', channel,
     '-n', organizationChaincode, '-c', JSON.stringify({ Args: [method, organization.orgId] })]))
   const current = await query('GetOrganization')
@@ -130,14 +162,15 @@ async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactio
     || matches[0].isDelete !== false || !isDeepStrictEqual(matches[0].value, organization)) {
     return { status: 'not-verified', transactionId }
   }
-  const commit = await readTransactionCommit(runPeer, decodeBlock, channel, transactionId)
-  const verified = commit.validationCode === validTransactionCode && isDeepStrictEqual(await query('GetOrganization'), organization)
+  const commit = await readTransactionCommit(runPeer, decodeBlock, channel, transactionId, approvedSubmitter)
+  const verified = commit.validationCode === validTransactionCode && (!approvedSubmitter || commit.submitter === 'matches')
+    && isDeepStrictEqual(await query('GetOrganization'), organization)
   return { status: verified ? 'verified' : 'not-verified', transactionId, ...commit }
 }
 
 /** Read peer membership, definitions and optionally the approved application MSPs and exact write. */
 export async function checkOrganizationIdentityPeer({
-  jurisdiction, network, requestId, expected, receipt, expectedMembers,
+  jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter,
 }, runPeer = readPeer, decodeBlock = decodePeerBlock) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
@@ -145,6 +178,7 @@ export async function checkOrganizationIdentityPeer({
   if (!wanted.size) throw new TypeError(message)
   const approved = expectedMembers === undefined ? undefined : mspSet(expectedMembers, 'Invalid approved MSP membership set')
   const expectedWrite = receipt === undefined ? undefined : validateReceipt(receipt)
+  const approvedSubmitter = expectedSubmitter === undefined ? undefined : validateSubmitter(expectedSubmitter, expectedWrite)
   if (expectedWrite && !wanted.has(organizationChaincode)) {
     throw new TypeError('An approved organization-sc definition is required to verify the write')
   }
@@ -168,26 +202,27 @@ export async function checkOrganizationIdentityPeer({
     return { ...configured, status: 'members-differ' }
   }
   if (!expectedWrite) return { ...configured, status: 'matches' }
-  const write = await readOrganizationWrite(runPeer, decodeBlock, plan.channel, expectedWrite)
+  const write = await readOrganizationWrite(runPeer, decodeBlock, plan.channel, expectedWrite, approvedSubmitter)
   return { ...configured, status: write.status === 'verified' ? 'matches' : 'write-differs', write }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [network, jurisdiction, requestId, definitionsFile, ...options] = process.argv.slice(2)
   try {
-    if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --members or --receipt files.')
+    if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --members, --receipt and --submitter files.')
     const files = new Map()
     for (let index = 0; index < options.length; index += 2) {
       const flag = options[index]
       const file = options[index + 1]
-      if (!['--members', '--receipt'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
+      if (!['--members', '--receipt', '--submitter'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
       files.set(flag, file)
     }
     const read = async name => files.has(name) ? JSON.parse(await readFile(files.get(name), 'utf8')) : undefined
     const expected = JSON.parse(await readFile(definitionsFile, 'utf8'))
     const receipt = await read('--receipt')
     const expectedMembers = await read('--members')
-    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt, expectedMembers })
+    const expectedSubmitter = await read('--submitter')
+    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt, expectedMembers, expectedSubmitter })
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
     if (result.status !== 'matches') process.exitCode = 1
   } catch {
