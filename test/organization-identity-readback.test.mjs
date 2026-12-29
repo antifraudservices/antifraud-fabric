@@ -1,4 +1,5 @@
 // Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload.
+// An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as readback from '../scripts/check-organization-identity-peer.mjs'
@@ -134,4 +135,47 @@ test('withholds verification when the organization changes during the history qu
   const checked = await checkWrite({runPeer})
   assert.equal(checked.status, 'write-differs')
   assert.equal(checked.write.status, 'not-verified')
+})
+
+test('checks the committed application MSP set for the selected regional channel', async () => {
+  const peer = fixture(['identity-cn', 'identity-apac'])
+  let observed = ['ApprovedChinaOrgMSP', 'ApprovedObserverMSP']
+  let channel = 'identity-cn'
+  const runPeer = async args => {
+    if (args[0] !== 'chaincode') return peer.runPeer(args)
+    peer.calls.push(args)
+    assert.deepEqual(args, ['chaincode', 'query', '-C', 'identity-cn', '-n', 'cscc', '-c',
+      '{"Args":["GetConfigBlock","identity-cn"]}', '--hex'])
+    return '0a01\n'
+  }
+  const decode = async bytes => {
+    assert.deepEqual(bytes, Buffer.from('0a01', 'hex'))
+    return {header: {number: '12'}, data: {data: [{payload: {
+      header: {channel_header: {channel_id: channel, type: 1}},
+      data: {config: {sequence: '3', channel_group: {groups: {Application: {groups:
+        Object.fromEntries(observed.map((name, index) => [`organization${index}`, {values: {MSP: {
+          value: {config: {name, root_certs: ['synthetic-cert-not-for-output']}},
+        }}}])),
+      }}}}},
+    }}]}}
+  }
+  const members = ['ApprovedObserverMSP', 'ApprovedChinaOrgMSP']
+  const run = expectedMembers => readback.checkOrganizationIdentityPeer({
+    jurisdiction: 'CN', network: 'test-network', requestId, expected, expectedMembers,
+  }, runPeer, decode)
+  const result = await run(members)
+  assert.equal(result.status, 'matches')
+  assert.deepEqual(result.applicationMembership, {configBlock: '12', configSequence: '3',
+    missing: [], unexpected: []})
+  assert.ok(!JSON.stringify(result).includes('synthetic-cert-not-for-output'))
+  observed = ['ApprovedChinaOrgMSP', 'OtherRegionalMSP']
+  const mismatch = await run(members)
+  assert.equal(mismatch.status, 'members-differ')
+  assert.deepEqual(mismatch.applicationMembership, {configBlock: '12', configSequence: '3',
+    missing: ['ApprovedObserverMSP'], unexpected: ['OtherRegionalMSP']})
+  const count = peer.calls.length
+  await assert.rejects(run(['ApprovedChinaOrgMSP', 'ApprovedChinaOrgMSP']), /approved MSP/u)
+  assert.equal(peer.calls.length, count)
+  channel = 'identity-apac'
+  await assert.rejects(run(members), /configuration readback/u)
 })

@@ -70,6 +70,21 @@ invalid readback. The command performs peer reads. End-to-end acceptance
 still requires the deployed Gateway identity to commit a write and to read the
 record and transaction back on the expected channel.
 
+Pass `--members approved-msps.json` to compare the channel's committed
+application membership with the exact set of approved MSP IDs. The file is an
+array of nonempty MSP IDs from the approved governance decision for this
+channel. The checker reads `GetConfigBlock` from the current peer and uses
+`configtxlator` on PATH to decode it locally. It checks the channel embedded
+in the block and reports the block number, configuration sequence and any
+missing or unexpected application MSP IDs. A membership mismatch returns
+`members-differ` and exit status 1. Invalid or unavailable configuration
+returns exit status 2. The report does not expose certificate bodies.
+
+For mainland China, use the separately approved membership document for
+`identity-cn`. Use its own approval even when another region has an
+organization in common. A successful check establishes membership against
+the supplied approval at the observed configuration sequence.
+
 After an authorized Gateway operation commits a test write, save its
 transaction ID and the exact expected organization record in a private
 receipt file. Pass the verified tenant jurisdiction separately and include
