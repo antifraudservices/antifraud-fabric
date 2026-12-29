@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare the committed application MSP set against the separately approved organization identity channel membership.
+
 - Verify an optional Gateway organization write receipt against the exact record and its transaction history on the jurisdiction-selected peer.
 
 - Compare the selected peer's regional identity channel and committed chaincode coordinates with the supplied governance expectations.

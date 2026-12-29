@@ -11,6 +11,8 @@ const organizationChaincode = 'organization-sc'
 const transactionReference = /^[a-f0-9]{64}$/u
 const organizationReference = /^[^\s\p{Cc}]{1,256}$/u
 const definitionName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
+const configIndex = /^(?:0|[1-9][0-9]{0,19})$/u
+const mspId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$/u
 
 async function readPeer(args) {
   const { stdout } = await exec('peer', args, {
@@ -18,6 +20,43 @@ async function readPeer(args) {
     env: { ...process.env, FABRIC_LOGGING_SPEC: 'error' },
   })
   return stdout
+}
+
+async function decodeConfigBlock(bytes) {
+  const decoded = exec('configtxlator', ['proto_decode', '--type', 'common.Block'], { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 })
+  decoded.child.stdin.on('error', () => {})
+  decoded.child.stdin.end(bytes)
+  return JSON.parse((await decoded).stdout)
+}
+
+function mspSet(values, error) {
+  if (!Array.isArray(values) || !values.length || values.some(value => typeof value !== 'string' || !mspId.test(value))
+    || new Set(values).size !== values.length) throw new TypeError(error)
+  return new Set(values)
+}
+
+async function readApplicationMembership(runPeer, decodeBlock, channel, approved) {
+  const raw = (await runPeer(['chaincode', 'query', '-C', channel, '-n', 'cscc', '-c',
+    '{"Args":["GetConfigBlock","' + channel + '"]}', '--hex'])).trim()
+  const error = 'Invalid committed application configuration readback'
+  if (!raw || raw.length % 2 || !/^[0-9a-f]+$/iu.test(raw)) throw new TypeError(error)
+  const decoded = await decodeBlock(Buffer.from(raw, 'hex'))
+  const envelopes = decoded?.data?.data
+  if (!Array.isArray(envelopes) || envelopes.length !== 1) throw new TypeError(error)
+  const payload = envelopes[0]?.payload
+  const header = payload?.header?.channel_header
+  const config = payload?.data?.config
+  const groups = config?.channel_group?.groups?.Application?.groups
+  const configBlock = decoded?.header?.number
+  const configSequence = config?.sequence
+  if (header?.channel_id !== channel || header.type !== 1 || !groups || typeof groups !== 'object' || Array.isArray(groups)
+    || typeof configBlock !== 'string' || !configIndex.test(configBlock)
+    || typeof configSequence !== 'string' || !configIndex.test(configSequence)) {
+    throw new TypeError(error)
+  }
+  const observed = mspSet(Object.values(groups).map(group => group?.values?.MSP?.value?.config?.name), error)
+  return { configBlock, configSequence, missing: [...approved].filter(name => !observed.has(name)).sort(),
+    unexpected: [...observed].filter(name => !approved.has(name)).sort() }
 }
 
 function definitionMap(rows, message) {
@@ -67,12 +106,15 @@ async function readOrganizationWrite(runPeer, channel, { transactionId, organiza
   return { status: verified ? 'verified' : 'not-verified', transactionId }
 }
 
-/** Read membership, committed definitions and optionally one exact write through an enrolled peer. */
-export async function checkOrganizationIdentityPeer({ jurisdiction, network, requestId, expected, receipt }, runPeer = readPeer) {
+/** Read peer membership, definitions and optionally the approved application MSPs and exact write. */
+export async function checkOrganizationIdentityPeer({
+  jurisdiction, network, requestId, expected, receipt, expectedMembers,
+}, runPeer = readPeer, decodeBlock = decodeConfigBlock) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
   const wanted = definitionMap(expected, message)
   if (!wanted.size) throw new TypeError(message)
+  const approved = expectedMembers === undefined ? undefined : mspSet(expectedMembers, 'Invalid approved MSP membership set')
   const expectedWrite = receipt === undefined ? undefined : validateReceipt(receipt)
   if (expectedWrite && !wanted.has(organizationChaincode)) {
     throw new TypeError('An approved organization-sc definition is required to verify the write')
@@ -91,20 +133,32 @@ export async function checkOrganizationIdentityPeer({ jurisdiction, network, req
   const matches = definitions.every(item => item.observed?.version === item.expected.version
     && item.observed.sequence === item.expected.sequence)
   if (!matches) return { ...context, status: 'definitions-differ', definitions }
-  if (!expectedWrite) return { ...context, status: 'matches', definitions }
+  const applicationMembership = approved && await readApplicationMembership(runPeer, decodeBlock, plan.channel, approved)
+  const configured = { ...context, definitions, ...(applicationMembership && { applicationMembership }) }
+  if (applicationMembership?.missing.length || applicationMembership?.unexpected.length) {
+    return { ...configured, status: 'members-differ' }
+  }
+  if (!expectedWrite) return { ...configured, status: 'matches' }
   const write = await readOrganizationWrite(runPeer, plan.channel, expectedWrite)
-  return { ...context, status: write.status === 'verified' ? 'matches' : 'write-differs', definitions, write }
+  return { ...configured, status: write.status === 'verified' ? 'matches' : 'write-differs', write }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [network, jurisdiction, requestId, definitionsFile, flag, receiptFile, ...remaining] = process.argv.slice(2)
+  const [network, jurisdiction, requestId, definitionsFile, ...options] = process.argv.slice(2)
   try {
-    if (!definitionsFile || remaining.length || (flag !== undefined && (flag !== '--receipt' || !receiptFile))) {
-      throw new Error('Supply network, jurisdiction, request ID, expected definitions file and optional --receipt file.')
+    if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --members or --receipt files.')
+    const files = new Map()
+    for (let index = 0; index < options.length; index += 2) {
+      const flag = options[index]
+      const file = options[index + 1]
+      if (!['--members', '--receipt'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
+      files.set(flag, file)
     }
+    const read = async name => files.has(name) ? JSON.parse(await readFile(files.get(name), 'utf8')) : undefined
     const expected = JSON.parse(await readFile(definitionsFile, 'utf8'))
-    const receipt = receiptFile ? JSON.parse(await readFile(receiptFile, 'utf8')) : undefined
-    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt })
+    const receipt = await read('--receipt')
+    const expectedMembers = await read('--members')
+    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt, expectedMembers })
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')
     if (result.status !== 'matches') process.exitCode = 1
   } catch {
