@@ -34,6 +34,22 @@ ledger references, document-content identifiers, employer and issuer
 provenance, qualification lifecycle, restart persistence and authoritative
 readback.
 
+### Regional organization identity plan
+
+`governance/organization-identity-plan.json` records representative jurisdiction
+assignments for planning. APAC uses `identity-apac`; mainland China uses
+`identity-cn` with separate membership approval; West and South Asia, including
+India, uses `identity-wsa`. Test Network and production use the same channel
+names on independently governed networks. The mapping is derived from the
+organization's registered jurisdiction. The example assignments are not a
+production admission catalog or evidence of channel membership. Natural person
+identity has its own `identity-global` plane.
+
+```bash
+node scripts/render-organization-identity-plan.mjs test-network CN \
+  urn:uuid:00000000-0000-4000-8000-000000000001
+```
+
 ## Usage
 
 Render a non-mutating desired-state request:
