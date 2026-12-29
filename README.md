@@ -50,6 +50,26 @@ node scripts/render-organization-identity-plan.mjs test-network CN \
   urn:uuid:00000000-0000-4000-8000-000000000001
 ```
 
+### Peer membership and committed definitions
+
+From an enrolled peer CLI context, use the planned jurisdiction to check
+membership and compare the supplied expected definitions to the committed
+definitions on that channel. The input JSON is a nonempty array of definition
+coordinates, each with `name`, `version` and numeric `sequence`. Supply the
+coordinates from the approved governance record for the target environment.
+
+```bash
+node scripts/check-organization-identity-peer.mjs test-network CA-BC \
+  urn:uuid:00000000-0000-4000-8000-000000000001 approved-definitions.json
+```
+
+Exit status 0 means the selected peer is joined and its committed definitions
+match the supplied coordinates. Exit status 1 reports a missing membership or
+a missing or different definition. Exit status 2 reports unavailable or
+invalid readback. The command performs peer reads. End-to-end acceptance
+still requires the deployed Gateway identity to commit a write and to read the
+record and transaction back on the expected channel.
+
 ## Usage
 
 Render a non-mutating desired-state request:
