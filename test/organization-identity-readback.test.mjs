@@ -1,7 +1,13 @@
 // Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload. Require validation on the exact peer block before accepting the write.
+// An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {execFileSync} from 'node:child_process'
+import {X509Certificate} from 'node:crypto'
+import {mkdtempSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import * as readback from '../scripts/check-organization-identity-peer.mjs'
 
 const requestId = 'urn:uuid:00000000-0000-4000-8000-000000000001'
@@ -151,6 +157,42 @@ test('withholds a matching history when transaction validation failed or belongs
   const truncated = structuredClone(committedBlock)
   truncated.metadata.metadata[2] = 'AA=='
   await assert.rejects(checkWrite(writeFixture({block: truncated})), /transaction block/u)
+})
+
+test('verifies the committing identity against the approved Gateway, not another client in its MSP', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'organization-submitter-'))
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const certificate = name => execFileSync('openssl', ['req', '-x509', '-newkey', 'ec',
+    '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', join(directory, name + '.key'),
+    '-subj', '/CN=' + name, '-days', '1'], {stdio: ['ignore', 'pipe', 'ignore']})
+  const enrolled = certificate('synthetic-gateway')
+  const operator = certificate('synthetic-operator')
+  const approvedSubmitter = {
+    mspId: 'ChinaMemberMSP',
+    certificateFingerprintSha256: new X509Certificate(enrolled).fingerprint256.replaceAll(':', '').toLowerCase(),
+  }
+  const read = (creator, submitter = approvedSubmitter, expectedReceipt = receipt) => {
+    const block = structuredClone(committedBlock)
+    block.data.data[1].payload.header.signature_header = {creator}
+    const peer = writeFixture({block})
+    return readback.checkOrganizationIdentityPeer({jurisdiction:'CN', network:'test-network', requestId,
+      expected, receipt:expectedReceipt, expectedSubmitter:submitter}, peer.runPeer, peer.decode)
+  }
+  const creator = {mspid: approvedSubmitter.mspId, id_bytes: enrolled.toString('base64')}
+  const verified = await read(creator)
+  assert.equal(verified.status, 'matches')
+  assert.equal(verified.write.submitter, 'matches')
+  assert.ok(!JSON.stringify(verified).includes(creator.id_bytes))
+  assert.ok(!JSON.stringify(verified).includes(approvedSubmitter.certificateFingerprintSha256))
+  for (const foreign of [{...creator, id_bytes: operator.toString('base64')}, {...creator, mspid: 'AnotherMSP'}]) {
+    const mismatch = await read(foreign)
+    assert.equal(mismatch.status, 'write-differs')
+    assert.equal(mismatch.write.submitter, 'differs')
+  }
+  await assert.rejects(read({...creator, id_bytes:'bm90LWEtaWRlbnRpdHk='}), /transaction creator/u)
+  await assert.rejects(read(creator, {...approvedSubmitter, certificateFingerprintSha256:'malformed'}), /approved Gateway submitter/u)
+  await assert.rejects(readback.checkOrganizationIdentityPeer({jurisdiction:'CN', network:'test-network', requestId,
+    expected, expectedSubmitter:approvedSubmitter}, async () => assert.fail('Unexpected peer query')), /receipt/u)
 })
 
 test('rejects an inconsistent receipt before querying the selected peer', async () => {

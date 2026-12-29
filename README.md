@@ -115,6 +115,29 @@ which Gateway performed the write.
 [Fabric 2.5.7 ledger queries](https://github.com/hyperledger/fabric/blob/v2.5.7/core/scc/qscc/query.go)
 [Fabric block metadata](https://github.com/hyperledger/fabric-protos/blob/main/common/common.proto)
 
+For deployed Gateway acceptance, also pass `--submitter approved-gateway.json`.
+Use an independent enrollment record for the exact Gateway signing
+identity at the time of the write. The JSON file supplies `mspId` and
+`certificateFingerprintSha256`, the 64 lowercase hexadecimal characters
+of the SHA-256 fingerprint of the enrolled X.509 certificate in DER
+form, with no separators. Derive the approval from the certificate
+inventory independently of the receipt and queried block.
+
+The verifier compares the approved MSP and certificate fingerprint with
+the creator in the exact validated transaction. It requires
+`write.submitter: "matches"` for Gateway attribution. A different
+certificate from the same MSP returns `write-differs`. The cert, MSP
+and fingerprint of the creator are omitted from the report. The receipt
+check without `--submitter` verifies the transaction and current state.
+[Fabric transaction headers and serialized identities](https://hyperledger.github.io/fabric-protos/protos.html)
+
+The isolated `identity-cn` test used a dedicated Gateway client and a
+separate operator certificate within the same development MSP. Block 3
+validated transaction
+`7b141409d4f34e385539869b2ef4df1a9bd537ba244d8181286395f7b22b2010`
+with code 0. The verifier matched the Gateway and rejected the operator
+as submitter. This proof used local synthetic enrollments.
+
 The 2026-12-29 isolated local Fabric run committed a synthetic
 `organization-sc` write in `identity-cn` using a development peer identity.
 The command confirmed the current record and history for transaction
