@@ -1,0 +1,13 @@
+{
+  "specVersion": "antifraud.fabric.organization-identity-plan/v1",
+  "rootMutationBoundary": "external-governed-reconciler",
+  "zones": {
+    "na": { "jurisdictionExamples": ["CA", "MX", "US"], "membership": "regional-approval" },
+    "eu": { "jurisdictionExamples": ["ES", "FR", "DE"], "membership": "regional-approval" },
+    "latam": { "jurisdictionExamples": ["BR", "CO", "CR"], "membership": "regional-approval" },
+    "africa": { "jurisdictionExamples": ["EG", "KE", "ZA"], "membership": "regional-approval" },
+    "apac": { "jurisdictionExamples": ["AU", "JP", "VN"], "membership": "regional-approval" },
+    "cn": { "jurisdictionExamples": ["CN"], "membership": "separate-approval" },
+    "wsa": { "jurisdictionExamples": ["AE", "IN", "PK"], "membership": "regional-approval" }
+  }
+}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a plan-only jurisdiction map for organization identity, including independently approved mainland China membership and the APAC and West and South Asia channel names.
+
 - Allow the issuer to revoke a confirmed qualification anchor and keep the
   revoked state terminal while retaining the evidence references.
 
