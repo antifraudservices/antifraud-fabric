@@ -100,14 +100,20 @@ node scripts/check-organization-identity-peer.mjs test-network CA-BC \
 ```
 
 The command compares the record and its transaction history in the selected
-channel using `GetOrganization` and `GetOrganizationHistory`. It rereads the
-current organization before reporting success. The report includes the
-channel, chaincode coordinates, transaction ID and verification status.
-The record and credential stay in private input and peer responses.
-A different state or history reports `write-differs` and exit status 1.
-An unavailable peer or invalid readback returns exit status 2. Retain the
+channel using `GetOrganization` and `GetOrganizationHistory`. It queries
+the same peer for the committing block using the exact transaction ID.
+The block must contain that ID once in the selected channel and identify
+it as a valid endorser transaction. The command rereads the current
+organization after checking the block. The report includes the channel,
+chaincode coordinates, transaction ID, block number, validation code and
+verification status when available. The record and credential stay in
+private input and peer responses. A different state, different history
+or nonzero validation code reports `write-differs` and exits with status 1.
+An unavailable peer or malformed block returns exit status 2. Retain the
 authenticated Gateway request and commit receipt as separate evidence of
 which Gateway performed the write.
+[Fabric 2.5.7 ledger queries](https://github.com/hyperledger/fabric/blob/v2.5.7/core/scc/qscc/query.go)
+[Fabric block metadata](https://github.com/hyperledger/fabric-protos/blob/main/common/common.proto)
 
 The 2026-12-29 isolated local Fabric run committed a synthetic
 `organization-sc` write in `identity-cn` using a development peer identity.
@@ -116,6 +122,13 @@ The command confirmed the current record and history for transaction
 A separate APAC check returned `channel-not-joined` on that peer.
 This run covers the peer checker and the synthetic write. Deployed Gateway
 identity and OVH membership require their own evidence.
+
+The follow-up block-check run returned block 3 and validation code 0 for
+local transaction
+`2c17a2f1430864ad5e1c15da162d5522f54c80fb53c8a93776827e71845cc754`
+in `identity-cn`. The exact record, organization history and block from
+the query matched the committed transaction in the isolated peer and
+orderer blocks.
 
 A second isolated local Fabric run installed and committed
 `organization-sc` independently in all three channels. A development
