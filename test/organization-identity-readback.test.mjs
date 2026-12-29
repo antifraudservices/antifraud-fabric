@@ -1,4 +1,4 @@
-// Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload.
+// Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload. Require validation on the exact peer block before accepting the write.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -68,15 +68,33 @@ const currentRecord = {orgId: 'organization:synthetic', vc: {id: 'urn:synthetic-
   meta: {audit: {txId: transactionId, status: 'active'}}}
 const receipt = {transactionId, organization: currentRecord}
 
+const envelope = (txId, channel = 'identity-cn', type = 3) => ({
+  payload: {header: {channel_header: {channel_id: channel, tx_id: txId, type}}},
+})
+const committedBlock = {
+  header: {number:'18'},
+  data: {data:[envelope('b'.repeat(64)), envelope(transactionId)]},
+  metadata: {metadata:['', '', Buffer.from([11, 0]).toString('base64')]},
+}
+
 function writeFixture({channels = ['identity-cn'], record = currentRecord,
-  history = [{txId: transactionId, isDelete: false, value: currentRecord}]} = {}) {
+  history = [{txId: transactionId, isDelete: false, value: currentRecord}], block = committedBlock} = {}) {
   const peer = fixture(channels)
-  return {calls: peer.calls, async runPeer(args) {
+  return {calls: peer.calls, async decode(bytes) {
+    assert.deepEqual(bytes, Buffer.from('0a01', 'hex'))
+    return block
+  }, async runPeer(args) {
     if (args[0] !== 'chaincode') return peer.runPeer(args)
     peer.calls.push(args)
     const command = JSON.parse(args[args.indexOf('-c') + 1])
     assert.equal(args[args.indexOf('-C') + 1], 'identity-cn')
-    assert.equal(args[args.indexOf('-n') + 1], 'organization-sc')
+    const chaincode = args[args.indexOf('-n') + 1]
+    if (chaincode === 'qscc') {
+      assert.deepEqual(command.Args, ['GetBlockByTxID', 'identity-cn', transactionId])
+      assert.equal(args.at(-1), '--hex')
+      return '0a01\n'
+    }
+    assert.equal(chaincode, 'organization-sc')
     assert.equal(command.Args[1], currentRecord.orgId)
     if (command.Args[0] === 'GetOrganization') return JSON.stringify(record)
     assert.equal(command.Args[0], 'GetOrganizationHistory')
@@ -86,14 +104,14 @@ function writeFixture({channels = ['identity-cn'], record = currentRecord,
 
 const checkWrite = (peer, expectedReceipt = receipt, expectedDefinitions = expected) => readback.checkOrganizationIdentityPeer({
   jurisdiction: 'CN', network: 'test-network', requestId, expected: expectedDefinitions, receipt: expectedReceipt,
-}, peer.runPeer)
+}, peer.runPeer, peer.decode)
 
 test('verifies the submitted transaction and exact current organization in the derived regional channel', async () => {
   const peer = writeFixture()
   const checked = await checkWrite(peer)
   assert.equal(checked.status, 'matches')
-  assert.deepEqual(checked.write, {status: 'verified', transactionId})
-  assert.equal(peer.calls.length, 5)
+  assert.deepEqual(checked.write, {status: 'verified', transactionId, blockNumber: '18', validationCode: 0})
+  assert.equal(peer.calls.length, 6)
   assert.ok(!JSON.stringify(checked).includes('urn:synthetic-credential'))
 })
 
@@ -116,6 +134,25 @@ test('distinguishes stale, deleted, different or missing organization writes fro
   assert.equal(notMember.calls.length, 1)
 })
 
+test('withholds a matching history when transaction validation failed or belongs to another block', async () => {
+  const invalid = structuredClone(committedBlock)
+  invalid.metadata.metadata[2] = Buffer.from([0, 11]).toString('base64')
+  const rejected = await checkWrite(writeFixture({block: invalid}))
+  assert.equal(rejected.status, 'write-differs')
+  assert.deepEqual(rejected.write, {status: 'not-verified', transactionId, blockNumber:'18', validationCode:11})
+  for (const data of [
+    [envelope('b'.repeat(64)), envelope(transactionId, 'identity-apac')],
+    [envelope('b'.repeat(64)), envelope(transactionId, 'identity-cn', 1)],
+    [envelope(transactionId), envelope(transactionId)],
+    [envelope('b'.repeat(64)), envelope('c'.repeat(64))],
+  ]) {
+    await assert.rejects(checkWrite(writeFixture({block: {...committedBlock, data: {data}}})), /transaction block/u)
+  }
+  const truncated = structuredClone(committedBlock)
+  truncated.metadata.metadata[2] = 'AA=='
+  await assert.rejects(checkWrite(writeFixture({block: truncated})), /transaction block/u)
+})
+
 test('rejects an inconsistent receipt before querying the selected peer', async () => {
   const peer = writeFixture()
   await assert.rejects(checkWrite(peer, {...receipt, transactionId: 'b'.repeat(64)}), /receipt/i)
@@ -123,16 +160,17 @@ test('rejects an inconsistent receipt before querying the selected peer', async 
   assert.equal(peer.calls.length, 0)
 })
 
-test('withholds verification when the organization changes during the history query', async () => {
+test('withholds verification when the organization changes during block readback', async () => {
   const peer = writeFixture()
-  let historyRead = false
+  let blockRead = false
   const runPeer = async args => {
-    const query = args.includes('-c') ? JSON.parse(args.at(-1)).Args[0] : undefined
-    if (query === 'GetOrganizationHistory') historyRead = true
-    if (query === 'GetOrganization' && historyRead) return JSON.stringify({...currentRecord, vc: {id: 'new-credential'}})
+    const query = args.includes('-c') ? JSON.parse(args[args.indexOf('-c') + 1]).Args[0] : undefined
+    if (query === 'GetBlockByTxID') blockRead = true
+    if (query === 'GetOrganization' && blockRead) return JSON.stringify({...currentRecord, vc: {id: 'new-credential'}})
     return peer.runPeer(args)
   }
-  const checked = await checkWrite({runPeer})
+  const checked = await checkWrite({runPeer, decode: peer.decode})
+  assert.equal(blockRead, true)
   assert.equal(checked.status, 'write-differs')
   assert.equal(checked.write.status, 'not-verified')
 })

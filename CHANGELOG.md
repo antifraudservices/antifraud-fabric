@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a valid transaction in the exact regional peer block when verifying an organization write receipt, and record its block number and validation code.
+
 - Verify isolated Fabric organization writes, record and history readback, channel membership and committed block evidence across APAC, mainland China and West and South Asia.
 
 - Compare the committed application MSP set against the separately approved organization identity channel membership.

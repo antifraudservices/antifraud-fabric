@@ -12,18 +12,21 @@ const transactionReference = /^[a-f0-9]{64}$/u
 const organizationReference = /^[^\s\p{Cc}]{1,256}$/u
 const definitionName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
 const configIndex = /^(?:0|[1-9][0-9]{0,19})$/u
+const transactionFilterIndex = 2
+const endorserTransactionType = 3
+const validTransactionCode = 0
 const mspId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$/u
 
 async function readPeer(args) {
   const { stdout } = await exec('peer', args, {
-    timeout: 20_000, maxBuffer: 1024 * 1024,
+    timeout: 20_000, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, FABRIC_LOGGING_SPEC: 'error' },
   })
   return stdout
 }
 
-async function decodeConfigBlock(bytes) {
-  const decoded = exec('configtxlator', ['proto_decode', '--type', 'common.Block'], { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 })
+async function decodePeerBlock(bytes) {
+  const decoded = exec('configtxlator', ['proto_decode', '--type', 'common.Block'], { timeout: 20_000, maxBuffer: 16 * 1024 * 1024 })
   decoded.child.stdin.on('error', () => {})
   decoded.child.stdin.end(bytes)
   return JSON.parse((await decoded).stdout)
@@ -35,12 +38,16 @@ function mspSet(values, error) {
   return new Set(values)
 }
 
-async function readApplicationMembership(runPeer, decodeBlock, channel, approved) {
-  const raw = (await runPeer(['chaincode', 'query', '-C', channel, '-n', 'cscc', '-c',
-    '{"Args":["GetConfigBlock","' + channel + '"]}', '--hex'])).trim()
-  const error = 'Invalid committed application configuration readback'
+async function queryPeerBlock(runPeer, decodeBlock, channel, chaincode, args, error) {
+  const raw = (await runPeer(['chaincode', 'query', '-C', channel, '-n', chaincode,
+    '-c', JSON.stringify({Args: args}), '--hex'])).trim()
   if (!raw || raw.length % 2 || !/^[0-9a-f]+$/iu.test(raw)) throw new TypeError(error)
-  const decoded = await decodeBlock(Buffer.from(raw, 'hex'))
+  return decodeBlock(Buffer.from(raw, 'hex'))
+}
+
+async function readApplicationMembership(runPeer, decodeBlock, channel, approved) {
+  const error = 'Invalid committed application configuration readback'
+  const decoded = await queryPeerBlock(runPeer, decodeBlock, channel, 'cscc', ['GetConfigBlock', channel], error)
   const envelopes = decoded?.data?.data
   if (!Array.isArray(envelopes) || envelopes.length !== 1) throw new TypeError(error)
   const payload = envelopes[0]?.payload
@@ -91,7 +98,26 @@ function validateReceipt(receipt) {
   return structuredClone({ transactionId, organization })
 }
 
-async function readOrganizationWrite(runPeer, channel, { transactionId, organization }) {
+async function readTransactionCommit(runPeer, decodeBlock, channel, transactionId) {
+  const error = 'Invalid committed transaction block readback'
+  const block = await queryPeerBlock(runPeer, decodeBlock, channel, 'qscc',
+    ['GetBlockByTxID', channel, transactionId], error)
+  const blockNumber = block?.header?.number
+  const envelopes = block?.data?.data
+  const filter = block?.metadata?.metadata?.[transactionFilterIndex]
+  if (typeof blockNumber !== 'string' || !configIndex.test(blockNumber) || !Array.isArray(envelopes)
+    || !envelopes.length || typeof filter !== 'string') throw new TypeError(error)
+  const validationCodes = Buffer.from(filter, 'base64')
+  if (validationCodes.length !== envelopes.length || validationCodes.toString('base64') !== filter) throw new TypeError(error)
+  const headers = envelopes.map(envelope => envelope?.payload?.header?.channel_header)
+  if (headers.some(header => header?.channel_id !== channel)) throw new TypeError(error)
+  const transactionIndex = headers.findIndex(header => header.tx_id === transactionId)
+  if (transactionIndex === -1 || headers[transactionIndex].type !== endorserTransactionType
+    || headers.findLastIndex(header => header.tx_id === transactionId) !== transactionIndex) throw new TypeError(error)
+  return { blockNumber, validationCode: validationCodes[transactionIndex] }
+}
+
+async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactionId, organization }) {
   const query = async method => JSON.parse(await runPeer(['chaincode', 'query', '-C', channel,
     '-n', organizationChaincode, '-c', JSON.stringify({ Args: [method, organization.orgId] })]))
   const current = await query('GetOrganization')
@@ -100,16 +126,19 @@ async function readOrganizationWrite(runPeer, channel, { transactionId, organiza
     throw new TypeError('Invalid organization peer readback')
   }
   const matches = history.filter(entry => entry?.txId === transactionId)
-  const verified = isDeepStrictEqual(current, organization) && matches.length === 1
-    && matches[0].isDelete === false && isDeepStrictEqual(matches[0].value, organization)
-    && isDeepStrictEqual(await query('GetOrganization'), organization)
-  return { status: verified ? 'verified' : 'not-verified', transactionId }
+  if (!isDeepStrictEqual(current, organization) || matches.length !== 1
+    || matches[0].isDelete !== false || !isDeepStrictEqual(matches[0].value, organization)) {
+    return { status: 'not-verified', transactionId }
+  }
+  const commit = await readTransactionCommit(runPeer, decodeBlock, channel, transactionId)
+  const verified = commit.validationCode === validTransactionCode && isDeepStrictEqual(await query('GetOrganization'), organization)
+  return { status: verified ? 'verified' : 'not-verified', transactionId, ...commit }
 }
 
 /** Read peer membership, definitions and optionally the approved application MSPs and exact write. */
 export async function checkOrganizationIdentityPeer({
   jurisdiction, network, requestId, expected, receipt, expectedMembers,
-}, runPeer = readPeer, decodeBlock = decodeConfigBlock) {
+}, runPeer = readPeer, decodeBlock = decodePeerBlock) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
   const wanted = definitionMap(expected, message)
@@ -139,7 +168,7 @@ export async function checkOrganizationIdentityPeer({
     return { ...configured, status: 'members-differ' }
   }
   if (!expectedWrite) return { ...configured, status: 'matches' }
-  const write = await readOrganizationWrite(runPeer, plan.channel, expectedWrite)
+  const write = await readOrganizationWrite(runPeer, decodeBlock, plan.channel, expectedWrite)
   return { ...configured, status: write.status === 'verified' ? 'matches' : 'write-differs', write }
 }
 
