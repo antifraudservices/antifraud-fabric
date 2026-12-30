@@ -243,6 +243,28 @@ confirmed the foreign write created no record, and the peer from the other
 organization reported no membership. This was an isolated local topology
 with synthetic certificates. It supplies no OVH enrollment evidence.
 
+### Organization key registration in the local Fabric trial
+
+A second isolated local trial committed the organization record in block 7,
+the public key thumbprint and metadata through `cryptographickey-sc` in
+block 8, and the organization-to-key binding through
+`subjectkeybinding-sc` in block 9. All three writes on each channel passed
+commit validation. The enrolled client queried the key and binding on
+the peer, checked the same organization and key identifiers and checked
+the exact DID verification method. A client from the other peer
+organization was denied reads on each channel.
+
+| Channel | Synthetic enrolled MSP | Public key registration | Organization binding |
+| --- | --- | --- | --- |
+| `identity-apac` | `Org1MSP` | `117d17a68f420c9c4552f32283b37c0ca6d16b5916d8529d6667bb193b1ffde0` | `85478cda6fee850514844f3b2873ddfdad39eaba05ae2161154b1c087c53ddd9` |
+| `identity-cn` | `Org2MSP` | `b79ccb880e50833f167806f5df42a8222cd52dd2fcb115e9f73e05a5848cb346` | `99734992b3077cc40492794b67dce0e0653d9a1ee0fa211737eba537ff79fd2d` |
+| `identity-wsa` | `Org1MSP` | `9ed49a795be3006551a8d82f843e452f300b2226d03d660998b4091560b6b1c7` | `12a40c02568151c5d24ae864ba1c45c4743959a460398d605860c4547f307c4d` |
+
+The fixture used a fresh Ed25519 public JWK to exercise thumbprint and
+binding persistence with synthetic Fabric clients. Test Network
+acceptance still requires the deployed Gateway identities and the
+organization's configured signing keys.
+
 ## Usage
 
 Render a non-mutating desired-state request:
