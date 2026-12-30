@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the approved network genesis fingerprint before accepting deployed regional identity writes.
+
 - Verify regional organization signing-key and DID binding receipts against the approved Gateway creator, committed blocks and current peer records.
 
 - Record isolated regional Fabric commits and readback for organization public key thumbprints and DID verification-method bindings.
