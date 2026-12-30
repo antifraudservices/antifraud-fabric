@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check candidate Fabric attribution across intended Gateway deployments and report shared certificates, disabled ledger bindings and missing enrollments without exposing fingerprint or MSP values.
+
 - Require an approved membership set, Gateway enrollment and a fresh committed write in the deployed acceptance check. Reject a configuration change during or since the write.
 
 - Attribute a committed organization write to the approved Gateway MSP and exact enrolled certificate, and reject a different client in the same MSP.

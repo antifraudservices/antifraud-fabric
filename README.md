@@ -131,6 +131,33 @@ and fingerprint of the creator are omitted from the report. The receipt
 check without `--submitter` verifies the transaction and current state.
 [Fabric transaction headers and serialized identities](https://hyperledger.github.io/fabric-protos/protos.html)
 
+### Deployment attribution preflight
+
+Before collecting per-Gateway write receipts, compare the independently
+intended deployments with their live enrollment metadata.
+
+```bash
+node scripts/check-gateway-fabric-attribution.mjs private-gateway-inventory.json
+```
+
+The private JSON supplies `network` as `test-network` or `network`,
+`expectedDeployments` as the list of approved deployment labels, and
+`deployments` as the observations. Each observation supplies `deployment`,
+`network`, `ledgerEnabled`, `mspId`, `certificateFingerprintSha256`
+and `certificateCurrent`. Read the certificate from the effective runtime
+configuration and compute the DER fingerprint. Never copy the signing key
+or the certificate into the inventory. A missing workload has no entry in
+`deployments`.
+
+The command reports only labels and statuses. A shared certificate prevents
+distinguishing two transaction creators even if the deployment metadata
+lists different MSPs. Exit status 0 means the observed enrollments are
+distinct. Exit status 1 identifies an incomplete or ambiguous inventory.
+Exit status 2 means the inventory could not be verified. This preflight
+does not approve enrollments or verify committed transactions.
+
+### Deployed write verification
+
 Use the required-evidence mode for Test Network or production acceptance:
 
 ```bash
