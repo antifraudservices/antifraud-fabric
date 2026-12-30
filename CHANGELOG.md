@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify regional organization signing-key and DID binding receipts against the approved Gateway creator, committed blocks and current peer records.
+
 - Record isolated regional Fabric commits and readback for organization public key thumbprints and DID verification-method bindings.
 
 - Check candidate Fabric attribution across intended Gateway deployments and report shared certificates, disabled ledger bindings and missing enrollments without exposing fingerprint or MSP values.
