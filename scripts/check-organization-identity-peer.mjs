@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process'
-import { X509Certificate } from 'node:crypto'
+import { createHash, X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual, promisify } from 'node:util'
@@ -41,11 +41,15 @@ function mspSet(values, error) {
   return new Set(values)
 }
 
-async function queryPeerBlock(runPeer, decodeBlock, channel, chaincode, args, error) {
+async function readPeerBlockBytes(runPeer, channel, chaincode, args, error) {
   const raw = (await runPeer(['chaincode', 'query', '-C', channel, '-n', chaincode,
     '-c', JSON.stringify({Args: args}), '--hex'])).trim()
   if (!raw || raw.length % 2 || !/^[0-9a-f]+$/iu.test(raw)) throw new TypeError(error)
-  return decodeBlock(Buffer.from(raw, 'hex'))
+  return Buffer.from(raw, 'hex')
+}
+
+async function queryPeerBlock(runPeer, decodeBlock, channel, chaincode, args, error) {
+  return decodeBlock(await readPeerBlockBytes(runPeer, channel, chaincode, args, error))
 }
 
 async function readApplicationMembership(runPeer, decodeBlock, channel, approved) {
@@ -212,11 +216,11 @@ async function readSigningKeyWrites(runPeer, decodeBlock, channel, approvedSubmi
   }
 }
 
-const deployedProofRequirements = 'Deployed proof requires approved membership, a write receipt and an approved Gateway submitter.'
+const deployedProofRequirements = 'Deployed proof requires an approved genesis binding, membership, a write receipt and an approved Gateway submitter.'
 
 /** Read peer membership, definitions and optionally the approved application MSPs and exact write. */
 export async function checkOrganizationIdentityPeer({
-  jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter, deployed = false,
+  jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter, expectedChannelBinding, deployed = false,
 }, runPeer = readPeer, decodeBlock = decodePeerBlock) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
@@ -225,7 +229,14 @@ export async function checkOrganizationIdentityPeer({
   const approved = expectedMembers === undefined ? undefined : mspSet(expectedMembers, 'Invalid approved MSP membership set')
   const expectedWrite = receipt === undefined ? undefined : validateReceipt(receipt)
   const approvedSubmitter = expectedSubmitter === undefined ? undefined : validateSubmitter(expectedSubmitter, expectedWrite)
-  if (deployed && (!approved || !expectedWrite || !approvedSubmitter)) throw new TypeError(deployedProofRequirements)
+  if (deployed && (!approved || !expectedWrite || !approvedSubmitter || expectedChannelBinding === undefined)) {
+    throw new TypeError(deployedProofRequirements)
+  }
+  const genesisSha256 = expectedChannelBinding?.genesisSha256
+  if (expectedChannelBinding !== undefined && (expectedChannelBinding?.channel !== plan.channel
+    || typeof genesisSha256 !== 'string' || !transactionReference.test(genesisSha256))) {
+    throw new TypeError('Invalid approved channel genesis binding.')
+  }
   if (expectedWrite && !wanted.has(organizationChaincode)) {
     throw new TypeError('An approved organization-sc definition is required to verify the write')
   }
@@ -233,12 +244,20 @@ export async function checkOrganizationIdentityPeer({
   if (expectedSigningKey && (!wanted.has(keyChaincode) || !wanted.has(bindingChaincode))) {
     throw new TypeError('Both approved signing key definitions are required to verify their writes')
   }
-  const context = { requestId: plan.requestId, network: plan.network, jurisdiction: plan.jurisdiction,
+  const selected = { requestId: plan.requestId, network: plan.network, jurisdiction: plan.jurisdiction,
     channel: plan.channel, membership: plan.membership, ...(deployed && { proof: 'deployed' }) }
   const joined = joinedChannels(await runPeer(['channel', 'list']))
   if (!joined.includes(plan.channel)) {
-    return { ...context, status: 'channel-not-joined', definitions: [] }
+    return { ...selected, status: 'channel-not-joined', definitions: [] }
   }
+  if (genesisSha256) {
+    const genesis = await readPeerBlockBytes(runPeer, plan.channel, 'qscc', ['GetBlockByNumber', plan.channel, '0'],
+      'Invalid channel genesis block readback')
+    if (createHash('sha256').update(genesis).digest('hex') !== genesisSha256) {
+      return { ...selected, status: 'network-differs', definitions: [] }
+    }
+  }
+  const context = { ...selected, ...(genesisSha256 && { genesisSha256 }) }
   const stdout = await runPeer(['lifecycle', 'chaincode', 'querycommitted', '-C', plan.channel, '--output', 'json'])
   const observed = definitionMap(JSON.parse(stdout)?.chaincode_definitions, 'Invalid peer committed definitions readback')
   const definitions = Array.from(wanted.values(), definition => ({
@@ -278,15 +297,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const deployed = args[0] === '--deployed'
   const [network, jurisdiction, requestId, definitionsFile, ...options] = deployed ? args.slice(1) : args
   try {
-    if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --members, --receipt and --submitter files.')
+    if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --channel-binding, --members, --receipt and --submitter files.')
     const files = new Map()
     for (let index = 0; index < options.length; index += 2) {
       const flag = options[index]
       const file = options[index + 1]
-      if (!['--members', '--receipt', '--submitter'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
+      if (!['--channel-binding', '--members', '--receipt', '--submitter'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
       files.set(flag, file)
     }
-    if (deployed && files.size !== 3) {
+    if (deployed && files.size !== 4) {
       console.error(deployedProofRequirements)
       process.exitCode = 2
     } else {
@@ -295,8 +314,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const receipt = await read('--receipt')
       const expectedMembers = await read('--members')
       const expectedSubmitter = await read('--submitter')
+      const expectedChannelBinding = await read('--channel-binding')
       const result = await checkOrganizationIdentityPeer({
-        network, jurisdiction, requestId, expected, receipt, expectedMembers, expectedSubmitter, deployed,
+        network, jurisdiction, requestId, expected, receipt, expectedMembers, expectedSubmitter, expectedChannelBinding, deployed,
       })
       process.stdout.write(JSON.stringify(result, null, 2) + '\n')
       if (result.status !== 'matches') process.exitCode = 1

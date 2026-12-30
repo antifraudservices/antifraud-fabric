@@ -163,12 +163,22 @@ Use the required-evidence mode for Test Network or production acceptance:
 ```bash
 node scripts/check-organization-identity-peer.mjs --deployed test-network CN \
   urn:uuid:00000000-0000-4000-8000-000000000001 approved-definitions.json \
+  --channel-binding approved-test-network-channel.json \
   --members approved-china-msps.json --receipt gateway-write-receipt.json \
   --submitter approved-gateway.json
 ```
 
-This mode requires all three evidence files. A successful report has
-`proof: "deployed"`, `status: "matches"` and `write.submitter: "matches"`.
+This mode requires the approved channel binding, application membership, write
+receipt and enrolled Gateway submitter. The channel binding JSON contains
+`channel` and `genesisSha256`. Use the previously approved SHA-256 fingerprint
+of the serialized Fabric block zero, the same fingerprint used by SOS Gateway.
+The checker reads block zero from the selected peer. An independent network
+can reuse the channel name and membership identifiers. A different genesis
+reports `network-differs` with exit status 1 before checking any write.
+An unavailable or malformed genesis read returns exit status 2.
+
+A successful report has `proof: "deployed"`, `status: "matches"`,
+`genesisSha256` and `write.submitter: "matches"`.
 It checks the approved application membership before and after validating the
 write. The write must follow the latest configuration block, and that
 configuration must stay the same throughout verification. A changed
