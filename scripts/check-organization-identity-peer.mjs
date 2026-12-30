@@ -168,9 +168,11 @@ async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactio
   return { status: verified ? 'verified' : 'not-verified', transactionId, ...commit }
 }
 
+const deployedProofRequirements = 'Deployed proof requires approved membership, a write receipt and an approved Gateway submitter.'
+
 /** Read peer membership, definitions and optionally the approved application MSPs and exact write. */
 export async function checkOrganizationIdentityPeer({
-  jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter,
+  jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter, deployed = false,
 }, runPeer = readPeer, decodeBlock = decodePeerBlock) {
   const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
   const message = 'Invalid expected organization identity chaincode definitions'
@@ -179,11 +181,12 @@ export async function checkOrganizationIdentityPeer({
   const approved = expectedMembers === undefined ? undefined : mspSet(expectedMembers, 'Invalid approved MSP membership set')
   const expectedWrite = receipt === undefined ? undefined : validateReceipt(receipt)
   const approvedSubmitter = expectedSubmitter === undefined ? undefined : validateSubmitter(expectedSubmitter, expectedWrite)
+  if (deployed && (!approved || !expectedWrite || !approvedSubmitter)) throw new TypeError(deployedProofRequirements)
   if (expectedWrite && !wanted.has(organizationChaincode)) {
     throw new TypeError('An approved organization-sc definition is required to verify the write')
   }
   const context = { requestId: plan.requestId, network: plan.network, jurisdiction: plan.jurisdiction,
-    channel: plan.channel, membership: plan.membership }
+    channel: plan.channel, membership: plan.membership, ...(deployed && { proof: 'deployed' }) }
   const joined = joinedChannels(await runPeer(['channel', 'list']))
   if (!joined.includes(plan.channel)) {
     return { ...context, status: 'channel-not-joined', definitions: [] }
@@ -203,11 +206,21 @@ export async function checkOrganizationIdentityPeer({
   }
   if (!expectedWrite) return { ...configured, status: 'matches' }
   const write = await readOrganizationWrite(runPeer, decodeBlock, plan.channel, expectedWrite, approvedSubmitter)
-  return { ...configured, status: write.status === 'verified' ? 'matches' : 'write-differs', write }
+  if (write.status !== 'verified') return { ...configured, status: 'write-differs', write }
+  if (deployed) {
+    const currentMembership = await readApplicationMembership(runPeer, decodeBlock, plan.channel, approved)
+    if (!isDeepStrictEqual(currentMembership, applicationMembership)
+      || BigInt(write.blockNumber) <= BigInt(currentMembership.configBlock)) {
+      return { ...configured, status: 'configuration-changed' }
+    }
+  }
+  return { ...configured, status: 'matches', write }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [network, jurisdiction, requestId, definitionsFile, ...options] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const deployed = args[0] === '--deployed'
+  const [network, jurisdiction, requestId, definitionsFile, ...options] = deployed ? args.slice(1) : args
   try {
     if (!definitionsFile || options.length % 2) throw new Error('Supply definitions and optional --members, --receipt and --submitter files.')
     const files = new Map()
@@ -217,14 +230,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (!['--members', '--receipt', '--submitter'].includes(flag) || !file || files.has(flag)) throw new Error('Invalid readback option.')
       files.set(flag, file)
     }
-    const read = async name => files.has(name) ? JSON.parse(await readFile(files.get(name), 'utf8')) : undefined
-    const expected = JSON.parse(await readFile(definitionsFile, 'utf8'))
-    const receipt = await read('--receipt')
-    const expectedMembers = await read('--members')
-    const expectedSubmitter = await read('--submitter')
-    const result = await checkOrganizationIdentityPeer({ network, jurisdiction, requestId, expected, receipt, expectedMembers, expectedSubmitter })
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n')
-    if (result.status !== 'matches') process.exitCode = 1
+    if (deployed && files.size !== 3) {
+      console.error(deployedProofRequirements)
+      process.exitCode = 2
+    } else {
+      const read = async name => files.has(name) ? JSON.parse(await readFile(files.get(name), 'utf8')) : undefined
+      const expected = JSON.parse(await readFile(definitionsFile, 'utf8'))
+      const receipt = await read('--receipt')
+      const expectedMembers = await read('--members')
+      const expectedSubmitter = await read('--submitter')
+      const result = await checkOrganizationIdentityPeer({
+        network, jurisdiction, requestId, expected, receipt, expectedMembers, expectedSubmitter, deployed,
+      })
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+      if (result.status !== 'matches') process.exitCode = 1
+    }
   } catch {
     console.error('Peer readback could not be verified. Check the inputs, current peer context and read authority.')
     process.exitCode = 2
