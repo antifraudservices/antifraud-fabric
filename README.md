@@ -131,6 +131,24 @@ and fingerprint of the creator are omitted from the report. The receipt
 check without `--submitter` verifies the transaction and current state.
 [Fabric transaction headers and serialized identities](https://hyperledger.github.io/fabric-protos/protos.html)
 
+Use the required-evidence mode for Test Network or production acceptance:
+
+```bash
+node scripts/check-organization-identity-peer.mjs --deployed test-network CN \
+  urn:uuid:00000000-0000-4000-8000-000000000001 approved-definitions.json \
+  --members approved-china-msps.json --receipt gateway-write-receipt.json \
+  --submitter approved-gateway.json
+```
+
+This mode requires all three evidence files. A successful report has
+`proof: "deployed"`, `status: "matches"` and `write.submitter: "matches"`.
+It checks the approved application membership before and after validating the
+write. The write must follow the latest configuration block, and that
+configuration must stay the same throughout verification. A changed
+configuration reports `configuration-changed` with exit status 1. Take a
+fresh authorized write after a configuration change. Keep the membership
+approval, Gateway enrollment record and write receipt as separate evidence.
+
 The isolated `identity-cn` test used a dedicated Gateway client and a
 separate operator certificate within the same development MSP. Block 3
 validated transaction

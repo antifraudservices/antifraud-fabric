@@ -1,11 +1,12 @@
 // Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload. Require validation on the exact peer block before accepting the write.
 // An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction.
+// Deployed acceptance requires all three independent inputs and brackets transaction proof with the same committed channel configuration.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {execFileSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {X509Certificate} from 'node:crypto'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import * as readback from '../scripts/check-organization-identity-peer.mjs'
@@ -184,6 +185,42 @@ test('verifies the committing identity against the approved Gateway, not another
   assert.equal(verified.write.submitter, 'matches')
   assert.ok(!JSON.stringify(verified).includes(creator.id_bytes))
   assert.ok(!JSON.stringify(verified).includes(approvedSubmitter.certificateFingerprintSha256))
+  const deployed = async (sequenceAfterWrite = '3', membersAfterWrite = [approvedSubmitter.mspId], configBlock = '12') => {
+    const block = structuredClone(committedBlock)
+    block.data.data[1].payload.header.signature_header = {creator}
+    const peer = writeFixture({block})
+    let configurationReads = 0
+    const output = await readback.checkOrganizationIdentityPeer({
+      jurisdiction:'CN', network:'test-network', requestId, expected, receipt, deployed: true,
+      expectedSubmitter: approvedSubmitter, expectedMembers: [approvedSubmitter.mspId],
+    }, async args => {
+      if (args[0] === 'chaincode' && args.includes('cscc')) {
+        assert.equal(args[args.indexOf('-C') + 1], 'identity-cn')
+        configurationReads++
+        return '0a02'
+      }
+      return peer.runPeer(args)
+    }, bytes => {
+      if (!bytes.equals(Buffer.from('0a02', 'hex'))) return peer.decode(bytes)
+      const names = configurationReads === 1 ? [approvedSubmitter.mspId] : membersAfterWrite
+      const groups = Object.fromEntries(names.map(name => [name, {values: {MSP: {value: {config: {name}}}}}]))
+      return {header: {number: configBlock}, data: {data: [{payload: {
+        header: {channel_header: {channel_id: 'identity-cn', type: 1}},
+        data: {config: {sequence: configurationReads === 1 ? '3' : sequenceAfterWrite,
+          channel_group: {groups: {Application: {groups}}}}},
+      }}]}}
+    })
+    assert.equal(configurationReads, 2)
+    return output
+  }
+  const accepted = await deployed()
+  assert.equal(accepted.status, 'matches')
+  assert.equal(accepted.proof, 'deployed')
+  assert.equal(accepted.write.submitter, 'matches')
+  for (const changed of [await deployed('4'), await deployed('3', ['OtherRegionalMSP']), await deployed('3', undefined, '19')]) {
+    assert.equal(changed.status, 'configuration-changed')
+    assert.equal(changed.proof, 'deployed')
+  }
   for (const foreign of [{...creator, id_bytes: operator.toString('base64')}, {...creator, mspid: 'AnotherMSP'}]) {
     const mismatch = await read(foreign)
     assert.equal(mismatch.status, 'write-differs')
@@ -193,6 +230,24 @@ test('verifies the committing identity against the approved Gateway, not another
   await assert.rejects(read(creator, {...approvedSubmitter, certificateFingerprintSha256:'malformed'}), /approved Gateway submitter/u)
   await assert.rejects(readback.checkOrganizationIdentityPeer({jurisdiction:'CN', network:'test-network', requestId,
     expected, expectedSubmitter:approvedSubmitter}, async () => assert.fail('Unexpected peer query')), /receipt/u)
+})
+
+test('deployed acceptance requires the approved membership, receipt and submitter before any peer read', async t => {
+  const definitions = {jurisdiction: 'CN', network: 'test-network', requestId, expected, deployed: true}
+  const expectedSubmitter = {mspId: 'ChinaMemberMSP', certificateFingerprintSha256: 'b'.repeat(64)}
+  for (const partial of [{}, {receipt}, {receipt, expectedSubmitter}, {receipt, expectedMembers: ['ChinaMemberMSP']}]) {
+    await assert.rejects(readback.checkOrganizationIdentityPeer({...definitions, ...partial},
+      () => assert.fail('Incomplete deployed proof reached the peer')), /deployed proof requires/iu)
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'organization-deployed-proof-'))
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const definitionsPath = join(directory, 'definitions.json')
+  writeFileSync(definitionsPath, JSON.stringify(expected))
+  const cli = spawnSync(process.execPath, ['scripts/check-organization-identity-peer.mjs', '--deployed',
+    'test-network', 'CN', requestId, definitionsPath], {encoding: 'utf8'})
+  assert.equal(cli.status, 2)
+  assert.match(cli.stderr, /Deployed proof requires/u)
+  assert.equal(cli.stdout, '')
 })
 
 test('rejects an inconsistent receipt before querying the selected peer', async () => {
