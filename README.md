@@ -220,6 +220,29 @@ manifests and checks are channel-specific. The approved OVH member sets
 and authenticated writes by the deployed Gateway identities remain
 required for Test Network acceptance.
 
+### Separate mainland China membership in the local Fabric trial
+
+The isolated Fabric trial on 30 December 2026 used two synthetic peer
+organizations. The APAC and West and South Asia channels admitted
+`Org1MSP`. The mainland China channel admitted only `Org2MSP`.
+Each channel committed its own `organization-sc` definition and one
+`CreateOrganization` for the same synthetic organization reference,
+with a different synthetic credential on each channel.
+
+| Registered jurisdiction | Channel | Approved local MSP | Block | Committed transaction |
+| --- | --- | --- | ---: | --- |
+| JP | `identity-apac` | `Org1MSP` | 3 | `768b7c9e96e45d040f4277702750986924b9827d1de44f18f6c9b0af43f4c037` |
+| CN | `identity-cn` | `Org2MSP` | 3 | `a8881b112c226f614d1a4712d794556a33792c24a4c91f913b43dec386845613` |
+| IN | `identity-wsa` | `Org1MSP` | 3 | `4a87af540269530151ee3d3157b9d1ced243de239fab143d5a1064a58df11171` |
+
+The checker verified every exact record, transaction history and creator
+certificate, and observed the same committed membership before and after
+the readback. All three transactions had validation code 0. An unrelated
+client attempting the write was denied on each channel. The enrolled client
+confirmed the foreign write created no record, and the peer from the other
+organization reported no membership. This was an isolated local topology
+with synthetic certificates. It supplies no OVH enrollment evidence.
+
 ## Usage
 
 Render a non-mutating desired-state request:
