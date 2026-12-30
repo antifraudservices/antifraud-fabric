@@ -176,6 +176,18 @@ configuration reports `configuration-changed` with exit status 1. Take a
 fresh authorized write after a configuration change. Keep the membership
 approval, Gateway enrollment record and write receipt as separate evidence.
 
+For signing key acceptance, include the approved `cryptographickey-sc` and
+`subjectkeybinding-sc` definitions. Add `signingKey` to the private receipt
+with `key` and `binding` entries. Each entry supplies its distinct
+`transactionId` and exact committed `record`. The checker binds both
+records to the receipt's organization and ties the active signing key
+thumbprint to the DID verification method in the binding. It checks the
+current records, ledger history, commit validation codes and approved
+Gateway creator for both writes. Require `signingKey.key.status` and
+`signingKey.binding.status` to be `verified` for this acceptance step.
+The report contains transaction references only. Keep the private receipt
+outside version control.
+
 The isolated `identity-cn` test used a dedicated Gateway client and a
 separate operator certificate within the same development MSP. Block 3
 validated transaction

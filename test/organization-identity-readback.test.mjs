@@ -2,6 +2,7 @@
 // An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction.
 // Deployed acceptance requires all three independent inputs and brackets transaction proof with the same committed channel configuration.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
+// A supplied signing key receipt requires independent commits for the active key and its organization binding on the same regional peer.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {execFileSync, spawnSync} from 'node:child_process'
@@ -313,4 +314,70 @@ test('checks the committed application MSP set for the selected regional channel
   assert.equal(peer.calls.length, count)
   channel = 'identity-apac'
   await assert.rejects(run(members), /configuration readback/u)
+})
+
+test('verifies the organization signing key and its DID binding against independent regional writes', async () => {
+  const keyTransaction = 'c'.repeat(64)
+  const bindingTransaction = 'd'.repeat(64)
+  const key = {keyId: 'test-thumbprint', orgId: currentRecord.orgId, thumbprint: 'test-thumbprint',
+    purpose: 'organization-signing', use: 'sig', status:'active', meta: {audit: {txId: keyTransaction}}}
+  const did = 'did:web:synthetic.example'
+  const binding = {bindingId: 'test-binding', subjectType:'organization', subjectId:currentRecord.orgId,
+    parentOrgId:currentRecord.orgId, keyId:key.keyId, status:'active', relationship:'organization-signing',
+    meta:{audit:{txId:bindingTransaction}, attributes:{did, verificationMethodId:did + '#synthetic-key'}}}
+  const definitions = [...expected, {name:'cryptographickey-sc',sequence:1,version:'1.0'},
+    {name:'subjectkeybinding-sc',sequence:1,version:'1.0'}]
+  const signingKey = {key: {transactionId:keyTransaction, record:key}, binding: {transactionId:bindingTransaction, record:binding}}
+  async function verify({readBinding = binding, proof = signingKey, approvedDefinitions = definitions, validationCode = 0} = {}) {
+    let keyReads = 0
+    let bindingReads = 0
+    let block
+    const organization = writeFixture()
+    const result = await checkWrite({
+      runPeer(args) {
+        if (args[0] === 'lifecycle') return JSON.stringify({chaincode_definitions: definitions})
+        if (args[0] !== 'chaincode') return organization.runPeer(args)
+        const chaincode = args[args.indexOf('-n') + 1]
+        const [method, ...ids] = JSON.parse(args[args.indexOf('-c') + 1]).Args
+        assert.equal(args[args.indexOf('-C') + 1], 'identity-cn')
+        if (chaincode === 'cryptographickey-sc') {
+          keyReads++
+          assert.deepEqual(ids,[key.keyId])
+          assert.ok(['GetKey', 'GetKeyHistory'].includes(method))
+          return JSON.stringify(method === 'GetKey' ? key : [{txId:keyTransaction, isDelete:false, value:key}])
+        }
+        if (chaincode === 'subjectkeybinding-sc') {
+          bindingReads++
+          assert.deepEqual(ids,[binding.bindingId])
+          assert.ok(['ReadSubjectKeyBinding', 'GetSubjectKeyBindingHistory'].includes(method))
+          return JSON.stringify(method === 'ReadSubjectKeyBinding' ? readBinding
+            : [{txId:bindingTransaction, isDelete:false, value:binding}])
+        }
+        if (chaincode === 'qscc' && [keyTransaction, bindingTransaction].includes(ids[1])) {
+          const isKey = ids[1] === keyTransaction
+          block = {header:{number:isKey ? '19' : '20'}, data:{data:[envelope(ids[1])]},
+            metadata:{metadata:['', '', Buffer.from([isKey ? 0 : validationCode]).toString('base64')]}}
+          return '0a02'
+        }
+        return organization.runPeer(args)
+      },
+      decode: bytes => bytes.equals(Buffer.from('0a02', 'hex')) ? block : organization.decode(bytes),
+    }, {...receipt, signingKey:proof}, approvedDefinitions)
+    return {result, keyReads, bindingReads}
+  }
+
+  const {result, keyReads, bindingReads} = await verify()
+  assert.equal(result.status, 'matches')
+  assert.deepEqual(result.signingKey, {
+    key:{status:'verified', transactionId:keyTransaction, blockNumber:'19', validationCode:0},
+    binding:{status:'verified', transactionId:bindingTransaction, blockNumber:'20', validationCode:0},
+  })
+  assert.equal(keyReads, 3)
+  assert.equal(bindingReads, 3)
+  assert.ok(!JSON.stringify(result).includes(did))
+  assert.equal((await verify({readBinding:{...binding, status:'revoked'}})).result.status, 'write-differs')
+  assert.equal((await verify({validationCode:11})).result.status, 'write-differs')
+  await assert.rejects(verify({approvedDefinitions:expected}), /approved signing key definitions/u)
+  await assert.rejects(verify({proof:{...signingKey, binding:{...signingKey.binding, record:{...binding, subjectId:'other'}}}}),
+    /Invalid organization signing key receipt/u)
 })

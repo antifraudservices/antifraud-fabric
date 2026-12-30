@@ -9,6 +9,8 @@ import { renderOrganizationIdentityPlan } from './render-organization-identity-p
 const exec = promisify(execFile)
 const channelName = /^[a-z][a-z0-9.-]*$/u
 const organizationChaincode = 'organization-sc'
+const keyChaincode = 'cryptographickey-sc'
+const bindingChaincode = 'subjectkeybinding-sc'
 const transactionReference = /^[a-f0-9]{64}$/u
 const organizationReference = /^[^\s\p{Cc}]{1,256}$/u
 const definitionName = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u
@@ -96,7 +98,35 @@ function validateReceipt(receipt) {
     || typeof organization?.orgId !== 'string' || !organizationReference.test(organization.orgId)
     || !organization.vc || typeof organization.vc !== 'object' || Array.isArray(organization.vc)
     || organization.meta?.audit?.txId !== transactionId) throw new TypeError('Invalid organization write receipt')
-  return structuredClone({ transactionId, organization })
+  const write = { transactionId, organization }
+  if (receipt.signingKey !== undefined) {
+    write.signingKey = validateSigningKeyReceipt(receipt.signingKey, organization.orgId, transactionId)
+  }
+  return structuredClone(write)
+}
+
+function validateSigningKeyReceipt(proof, organizationId, organizationTransaction) {
+  const { key, binding } = proof ?? {}
+  const keyRecord = key?.record
+  const bindingRecord = binding?.record
+  const { did, verificationMethodId } = bindingRecord?.meta?.attributes ?? {}
+  const writes = [key, binding]
+  if (writes.some(write => typeof write?.transactionId !== 'string' || !transactionReference.test(write.transactionId)
+    || write.record?.meta?.audit?.txId !== write.transactionId || write.record.status !== 'active')
+    || new Set([organizationTransaction, key.transactionId, binding.transactionId]).size !== 3
+    || keyRecord.orgId !== organizationId || keyRecord.use !== 'sig' || keyRecord.purpose !== 'organization-signing'
+    || typeof keyRecord.keyId !== 'string' || !organizationReference.test(keyRecord.keyId)
+    || keyRecord.thumbprint !== keyRecord.keyId
+    || typeof bindingRecord.bindingId !== 'string' || !organizationReference.test(bindingRecord.bindingId)
+    || bindingRecord.subjectType !== 'organization' || bindingRecord.subjectId !== organizationId
+    || bindingRecord.parentOrgId !== organizationId || bindingRecord.keyId !== keyRecord.keyId
+    || bindingRecord.relationship !== keyRecord.purpose
+    || typeof did !== 'string' || !did.startsWith('did:web:') || !organizationReference.test(did)
+    || typeof verificationMethodId !== 'string' || !verificationMethodId.startsWith(did + '#')
+    || verificationMethodId.length === did.length + 1 || !organizationReference.test(verificationMethodId)) {
+    throw new TypeError('Invalid organization signing key receipt')
+  }
+  return { key, binding }
 }
 
 function validateSubmitter(value, expectedWrite) {
@@ -149,23 +179,37 @@ async function readTransactionCommit(runPeer, decodeBlock, channel, transactionI
   return { ...commit, submitter: compareSubmitter(creator, approvedSubmitter) }
 }
 
-async function readOrganizationWrite(runPeer, decodeBlock, channel, { transactionId, organization }, approvedSubmitter) {
+async function readAssetWrite(runPeer, decodeBlock, channel, approvedSubmitter, {
+  transactionId, record, id, chaincode, readMethod, historyMethod,
+}) {
   const query = async method => JSON.parse(await runPeer(['chaincode', 'query', '-C', channel,
-    '-n', organizationChaincode, '-c', JSON.stringify({ Args: [method, organization.orgId] })]))
-  const current = await query('GetOrganization')
-  const history = await query('GetOrganizationHistory')
+    '-n', chaincode, '-c', JSON.stringify({ Args: [method, id] })]))
+  const current = await query(readMethod)
+  const history = await query(historyMethod)
   if (!current || typeof current !== 'object' || Array.isArray(current) || !Array.isArray(history)) {
     throw new TypeError('Invalid organization peer readback')
   }
   const matches = history.filter(entry => entry?.txId === transactionId)
-  if (!isDeepStrictEqual(current, organization) || matches.length !== 1
-    || matches[0].isDelete !== false || !isDeepStrictEqual(matches[0].value, organization)) {
+  if (!isDeepStrictEqual(current, record) || matches.length !== 1
+    || matches[0].isDelete !== false || !isDeepStrictEqual(matches[0].value, record)) {
     return { status: 'not-verified', transactionId }
   }
   const commit = await readTransactionCommit(runPeer, decodeBlock, channel, transactionId, approvedSubmitter)
   const verified = commit.validationCode === validTransactionCode && (!approvedSubmitter || commit.submitter === 'matches')
-    && isDeepStrictEqual(await query('GetOrganization'), organization)
+    && isDeepStrictEqual(await query(readMethod), record)
   return { status: verified ? 'verified' : 'not-verified', transactionId, ...commit }
+}
+
+async function readSigningKeyWrites(runPeer, decodeBlock, channel, approvedSubmitter, { key, binding }) {
+  return {
+    key: await readAssetWrite(runPeer, decodeBlock, channel, approvedSubmitter, {
+      ...key, id: key.record.keyId, chaincode: keyChaincode, readMethod: 'GetKey', historyMethod: 'GetKeyHistory',
+    }),
+    binding: await readAssetWrite(runPeer, decodeBlock, channel, approvedSubmitter, {
+      ...binding, id: binding.record.bindingId, chaincode: bindingChaincode,
+      readMethod: 'ReadSubjectKeyBinding', historyMethod: 'GetSubjectKeyBindingHistory',
+    }),
+  }
 }
 
 const deployedProofRequirements = 'Deployed proof requires approved membership, a write receipt and an approved Gateway submitter.'
@@ -184,6 +228,10 @@ export async function checkOrganizationIdentityPeer({
   if (deployed && (!approved || !expectedWrite || !approvedSubmitter)) throw new TypeError(deployedProofRequirements)
   if (expectedWrite && !wanted.has(organizationChaincode)) {
     throw new TypeError('An approved organization-sc definition is required to verify the write')
+  }
+  const expectedSigningKey = expectedWrite?.signingKey
+  if (expectedSigningKey && (!wanted.has(keyChaincode) || !wanted.has(bindingChaincode))) {
+    throw new TypeError('Both approved signing key definitions are required to verify their writes')
   }
   const context = { requestId: plan.requestId, network: plan.network, jurisdiction: plan.jurisdiction,
     channel: plan.channel, membership: plan.membership, ...(deployed && { proof: 'deployed' }) }
@@ -205,16 +253,24 @@ export async function checkOrganizationIdentityPeer({
     return { ...configured, status: 'members-differ' }
   }
   if (!expectedWrite) return { ...configured, status: 'matches' }
-  const write = await readOrganizationWrite(runPeer, decodeBlock, plan.channel, expectedWrite, approvedSubmitter)
+  const write = await readAssetWrite(runPeer, decodeBlock, plan.channel, approvedSubmitter, {
+    transactionId: expectedWrite.transactionId, record: expectedWrite.organization, id: expectedWrite.organization.orgId,
+    chaincode: organizationChaincode, readMethod: 'GetOrganization', historyMethod: 'GetOrganizationHistory',
+  })
   if (write.status !== 'verified') return { ...configured, status: 'write-differs', write }
+  const signingKey = expectedSigningKey
+    && await readSigningKeyWrites(runPeer, decodeBlock, plan.channel, approvedSubmitter, expectedSigningKey)
+  const writes = [write, ...Object.values(signingKey ?? {})]
+  const readback = { ...configured, write, ...(signingKey && { signingKey }) }
+  if (writes.some(result => result.status !== 'verified')) return { ...readback, status: 'write-differs' }
   if (deployed) {
     const currentMembership = await readApplicationMembership(runPeer, decodeBlock, plan.channel, approved)
     if (!isDeepStrictEqual(currentMembership, applicationMembership)
-      || BigInt(write.blockNumber) <= BigInt(currentMembership.configBlock)) {
-      return { ...configured, status: 'configuration-changed' }
+      || writes.some(result => BigInt(result.blockNumber) <= BigInt(currentMembership.configBlock))) {
+      return { ...readback, status: 'configuration-changed' }
     }
   }
-  return { ...configured, status: 'matches', write }
+  return { ...readback, status: 'matches' }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
