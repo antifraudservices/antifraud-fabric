@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {createHash, createPrivateKey, X509Certificate} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 
@@ -6,6 +7,32 @@ const nameShape = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
 const mspShape = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$/u
 const fingerprintShape = /^[a-f0-9]{64}$/u
 const deployedNetworks = new Set(['test-network', 'network'])
+
+/** Run in the observing workload. Do not export its private key or certificate. */
+export function readGatewaySignerEvidence(certificatePem, privateKeyPem, now = Date.now()) {
+  const certificate = new X509Certificate(certificatePem)
+  const privateKey = createPrivateKey(privateKeyPem)
+  return {
+    certificateFingerprintSha256: createHash('sha256').update(certificate.raw).digest('hex'),
+    signingPublicKeyFingerprintSha256: createHash('sha256')
+      .update(certificate.publicKey.export({format: 'der', type: 'spki'})).digest('hex'),
+    certificateCurrent: certificate.validFromDate.getTime() <= now && now < certificate.validToDate.getTime(),
+    signingKeyMatchesCertificate: certificate.checkPrivateKey(privateKey),
+  }
+}
+
+function addToGroup(groups, fingerprint, result) {
+  const members = groups.get(fingerprint) ?? []
+  members.push(result)
+  groups.set(fingerprint, members)
+}
+
+function findShared(groups, status) {
+  return [...groups.values()].filter(group => group.length > 1).map(group => group.map(result => {
+    if (result.status !== 'shared-certificate') result.status = status
+    return result.deployment
+  }))
+}
 
 /** Check whether candidate transaction creators are distinguishable before peer receipt verification. */
 export function checkGatewayFabricAttribution({network, expectedDeployments, deployments}) {
@@ -22,6 +49,7 @@ export function checkGatewayFabricAttribution({network, expectedDeployments, dep
   }
 
   const certificates = new Map()
+  const signingKeys = new Map()
   const results = expectedDeployments.map(deployment => {
     const entry = inventory.get(deployment)
     if (!entry) return {deployment, status: 'missing-deployment'}
@@ -31,18 +59,18 @@ export function checkGatewayFabricAttribution({network, expectedDeployments, dep
       || typeof entry.certificateFingerprintSha256 !== 'string'
       || !fingerprintShape.test(entry.certificateFingerprintSha256)) return {deployment, status: 'missing-enrollment'}
     if (entry.certificateCurrent !== true) return {deployment, status: 'certificate-not-current'}
-    const result = {deployment, status: 'candidate'}
-    const group = certificates.get(entry.certificateFingerprintSha256) ?? []
-    group.push(result)
-    certificates.set(entry.certificateFingerprintSha256, group)
+    const keyVerified = entry.signingKeyMatchesCertificate === true
+      && typeof entry.signingPublicKeyFingerprintSha256 === 'string'
+      && fingerprintShape.test(entry.signingPublicKeyFingerprintSha256)
+    const result = {deployment, status: keyVerified ? 'candidate' : 'signing-key-unverified'}
+    addToGroup(certificates, entry.certificateFingerprintSha256, result)
+    if (keyVerified) addToGroup(signingKeys, entry.signingPublicKeyFingerprintSha256, result)
     return result
   })
-  const sharedCertificates = [...certificates.values()].filter(group => group.length > 1).map(group => {
-    for (const result of group) result.status = 'shared-certificate'
-    return group.map(({deployment}) => deployment)
-  })
+  const sharedCertificates = findShared(certificates, 'shared-certificate')
+  const sharedSigningKeys = findShared(signingKeys, 'shared-signing-key')
   return {network, status: results.every(({status}) => status === 'candidate') ? 'distinct' : 'not-distinct',
-    deployments: results, sharedCertificates}
+    deployments: results, sharedCertificates, sharedSigningKeys}
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

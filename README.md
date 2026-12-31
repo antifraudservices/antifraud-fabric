@@ -149,12 +149,19 @@ configuration and compute the DER fingerprint. Never copy the signing key
 or the certificate into the inventory. A missing workload has no entry in
 `deployments`.
 
-The command reports only labels and statuses. A shared certificate prevents
-distinguishing two transaction creators even if the deployment metadata
-lists different MSPs. Exit status 0 means the observed enrollments are
-distinct. Exit status 1 identifies an incomplete or ambiguous inventory.
-Exit status 2 means the inventory could not be verified. This preflight
-does not approve enrollments or verify committed transactions.
+Each observation also supplies `signingPublicKeyFingerprintSha256` and
+`signingKeyMatchesCertificate`. Run `readGatewaySignerEvidence` within
+the observing workload to derive the SHA-256 fingerprint of the
+certificate's DER SubjectPublicKeyInfo and verify that its configured
+private key matches. The helper returns only identity metadata. Keep
+the resulting private inventory separate from the released report.
+
+The command reports labels and statuses. It rejects a shared certificate
+or a shared signing key, including freshly issued certificates that reuse
+the same key. Exit status 0 means the observed enrollments are distinct.
+Exit status 1 identifies an incomplete or ambiguous inventory. Exit
+status 2 means the inventory could not be verified. This preflight does
+not approve enrollments or verify committed transactions.
 
 ### Deployed write verification
 
