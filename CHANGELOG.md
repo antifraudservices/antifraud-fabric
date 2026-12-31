@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require verified signing-key binding and reject shared public keys when checking independent deployed Fabric identities.
+
 - Require the approved network genesis fingerprint before accepting deployed regional identity writes.
 
 - Verify regional organization signing-key and DID binding receipts against the approved Gateway creator, committed blocks and current peer records.
