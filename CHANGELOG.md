@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Verify deployed routes outside the public country examples only with an exact country and channel in the governing approval.
+
 - Require the approved Gateway submitter to belong to the application MSP membership of its regional channel before attempting deployed readback.
 
 - Require verified signing-key binding and reject shared public keys when checking independent deployed Fabric identities.

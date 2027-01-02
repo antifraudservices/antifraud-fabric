@@ -2,6 +2,7 @@
 // An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction. The MSP must be approved on the selected deployment channel.
 // Deployed acceptance requires independent network, membership, receipt and submitter evidence. A foreign genesis block prevents transaction proof, even when the channel name and memberships coincide.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
+// An additional country must be named in the private approval for the exact regional channel.
 // A supplied signing key receipt requires independent commits for the active key and its organization binding on the same regional peer.
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -272,6 +273,29 @@ test('deployed proof rejects a submitter outside the approved application member
   }
   await assert.rejects(readback.checkOrganizationIdentityPeer(input,
     () => assert.fail('An out-of-region submitter must not reach the peer.')), /submitter.*approved.*membership/iu)
+})
+
+test('deployed proof routes a country outside the planning examples only under its exact private approval', async () => {
+  const input = {jurisdiction: 'PH', network: 'test-network', requestId, expected, receipt, deployed: true,
+    expectedMembers: ['ApprovedRegionalMSP'],
+    expectedSubmitter: {mspId: 'ApprovedRegionalMSP', certificateFingerprintSha256: 'b'.repeat(64)},
+  }
+  const binding = {country: 'PH', channel: 'identity-apac', genesisSha256: 'a'.repeat(64)}
+  const peer = fixture(['identity-global', 'identity-na'])
+  const read = (expectedChannelBinding, jurisdiction = input.jurisdiction) => readback.checkOrganizationIdentityPeer({
+    ...input, jurisdiction, expectedChannelBinding,
+  }, peer.runPeer)
+  const approved = await read(binding)
+  assert.equal(approved.channel, 'identity-apac')
+  assert.equal(approved.status, 'channel-not-joined')
+  assert.deepEqual(peer.calls, [['channel', 'list']])
+  for (const invalid of [
+    {...binding, country: undefined}, {...binding, country: 'JP'}, {...binding, channel: 'identity-cn'},
+    {...binding, channel: 'identity-global'},
+  ]) await assert.rejects(read(invalid), /jurisdiction|binding/i)
+  await assert.rejects(read({...binding, country: 'CN'}, 'CN'), /jurisdiction|binding/i)
+  await assert.rejects(read({...binding, country: 'JP', channel: 'identity-eu'}, 'JP'), /jurisdiction|binding/i)
+  assert.deepEqual(peer.calls, [['channel', 'list']])
 })
 
 test('rejects an inconsistent receipt before querying the selected peer', async () => {
