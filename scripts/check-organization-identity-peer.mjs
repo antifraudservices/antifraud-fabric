@@ -222,7 +222,9 @@ const deployedProofRequirements = 'Deployed proof requires an approved genesis b
 export async function checkOrganizationIdentityPeer({
   jurisdiction, network, requestId, expected, receipt, expectedMembers, expectedSubmitter, expectedChannelBinding, deployed = false,
 }, runPeer = readPeer, decodeBlock = decodePeerBlock) {
-  const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId })
+  const plan = await renderOrganizationIdentityPlan({ jurisdiction, network, requestId,
+    approvedCountryBinding: deployed ? expectedChannelBinding : undefined,
+  })
   const message = 'Invalid expected organization identity chaincode definitions'
   const wanted = definitionMap(expected, message)
   if (!wanted.size) throw new TypeError(message)

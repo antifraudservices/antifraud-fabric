@@ -178,7 +178,11 @@ node scripts/check-organization-identity-peer.mjs --deployed test-network CN \
 This mode requires the approved channel binding, application membership, write
 receipt and enrolled Gateway submitter. The submitter's MSP must appear in the
 approved application membership for the selected regional channel. The channel
-binding JSON contains `channel` and `genesisSha256`. Use the previously approved SHA-256 fingerprint
+binding JSON contains `channel` and `genesisSha256`. For a jurisdiction outside
+the public planning examples, also supply `country`, the exact uppercase
+country code from the governing approval. A binding cannot override an
+existing planning example or reuse mainland China's channel for another
+country. Use the previously approved SHA-256 fingerprint
 of the serialized Fabric block zero, the same fingerprint used by SOS Gateway.
 The checker reads block zero from the selected peer. An independent network
 can reuse the channel name and membership identifiers. A different genesis
