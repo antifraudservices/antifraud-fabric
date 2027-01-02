@@ -1,5 +1,5 @@
 // Flow contract: resolve the planned regional identity channel from verified jurisdiction, then compare live peer membership and committed definition coordinates. A global or neighbouring channel cannot satisfy the plan, and missing or mismatched evidence cannot return a match. For a supplied write receipt, compare the exact current organization and the same transaction in regional history without returning either payload. Require validation on the exact peer block before accepting the write.
-// An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction.
+// An independently approved Gateway certificate and MSP must identify the creator of the exact committed transaction. The MSP must be approved on the selected deployment channel.
 // Deployed acceptance requires independent network, membership, receipt and submitter evidence. A foreign genesis block prevents transaction proof, even when the channel name and memberships coincide.
 // An approved MSP set must match the selected channel's committed application configuration. A peer's local membership list alone cannot satisfy this check.
 // A supplied signing key receipt requires independent commits for the active key and its organization binding on the same regional peer.
@@ -261,6 +261,17 @@ test('deployed acceptance requires the approved genesis, membership, receipt and
   assert.equal(cli.status, 2)
   assert.match(cli.stderr, /Deployed proof requires/u)
   assert.equal(cli.stdout, '')
+})
+
+test('deployed proof rejects a submitter outside the approved application membership before any peer read', async () => {
+  const input = {
+    jurisdiction: 'CN', network: 'test-network', requestId, expected, receipt, deployed: true,
+    expectedChannelBinding: {channel: 'identity-cn', genesisSha256: 'a'.repeat(64)},
+    expectedMembers: ['ChinaMemberMSP'],
+    expectedSubmitter: {mspId: 'AnotherRegionMSP', certificateFingerprintSha256: 'b'.repeat(64)},
+  }
+  await assert.rejects(readback.checkOrganizationIdentityPeer(input,
+    () => assert.fail('An out-of-region submitter must not reach the peer.')), /submitter.*approved.*membership/iu)
 })
 
 test('rejects an inconsistent receipt before querying the selected peer', async () => {
