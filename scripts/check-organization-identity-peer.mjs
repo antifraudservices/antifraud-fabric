@@ -232,6 +232,9 @@ export async function checkOrganizationIdentityPeer({
   if (deployed && (!approved || !expectedWrite || !approvedSubmitter || expectedChannelBinding === undefined)) {
     throw new TypeError(deployedProofRequirements)
   }
+  if (deployed && !approved.has(approvedSubmitter.mspId)) {
+    throw new TypeError('The Gateway submitter must belong to the approved application membership.')
+  }
   const genesisSha256 = expectedChannelBinding?.genesisSha256
   if (expectedChannelBinding !== undefined && (expectedChannelBinding?.channel !== plan.channel
     || typeof genesisSha256 !== 'string' || !transactionReference.test(genesisSha256))) {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require the approved Gateway submitter to belong to the application MSP membership of its regional channel before attempting deployed readback.
+
 - Require verified signing-key binding and reject shared public keys when checking independent deployed Fabric identities.
 
 - Require the approved network genesis fingerprint before accepting deployed regional identity writes.
